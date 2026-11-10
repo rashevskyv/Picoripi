@@ -723,6 +723,17 @@ This page holds the technical notes of each game plugin: which folder is the **S
   font and textures and pages it as the game does. AI replies must keep every tag (`strict_tags`). The
   workspace build also writes `code.ips`: villagers speak Cyrillic letters (Animalese) with the sound of
   the closest Latin letter.
+- `castlevania_sotn_xbla` — Castlevania: Symphony of the Night (Xbox 360 XBLA, run through NocturneRecomp on PC
+  and Switch). Two documents. **Menu strings:** `MEDIA/strings_<code>.bin` (355 UTF-16 lines per language),
+  unpacked with `strings_bin.py unpack`; the build writes `strings_uk.bin`, which the recomp's Ukrainian slot
+  (`user_language 13`, branch `feat/ua-language`) reads from a mod folder, with Cyrillic painted into
+  `font_en.xpr` by the recomp. **Game text:** the PS1-side tables inside `default.xex` (menu words,
+  item/relic/spell names and descriptions, bestiary, tactics, 27 cutscene scripts with the Japanese text as
+  context) unpack with `ps1_text.py unpack` from a live guest-memory dump (`NOCTURNE_DUMP_GUEST`), because
+  the game fills jump pointers inside its scripts after load; script jumps are `{@u.k}` tags that must stay.
+  The build writes `ps1text_uk.bin` (pool strings plus raw script bodies over the scene's own IT/DE/ES/FR
+  bodies) and `ps1font_uk.bin` (Ukrainian 8x8 cells in the stock style); the recomp applies both at the
+  language switch, no game file is changed. Not yet checked in the game: the final script patch.
 - `castlevania_sotn_saturn` — Castlevania: Symphony of the Night for the Sega Saturn, in the "Dracula X
   Ultimate" v1.1 English build. **Source:** the workspace's `source` folder, filled by `1_unpack.bat`:
   `text\<FILE>.sotnstext` (1,130 strings of 38 program files: items, relics, spells, enemies, the librarian,
