@@ -2,7 +2,10 @@
 
 ``strings_bin.py unpack`` writes ``source/strings_<code>.json`` (one block per file, see that module); the translated
 ``translation/strings_en.json`` is built into ``mods/uk/game/MEDIA/strings_uk.bin``, which NocturneRecomp loads for its
-Ukrainian language slot (``user_language = 9``). Fonts and scales ride along in the document and are written back as is.
+Ukrainian language slot (``user_language = 13``). Fonts and scales ride along in the document and are written back as is.
+``ps1_text.py unpack`` writes ``source/ps1text.json`` (the PS1-side text: menu words, items, relics, spells, bestiary,
+cutscene scripts); its translation is built into ``mods/uk/game/MEDIA/ps1text_uk.bin`` plus ``ps1font_uk.bin`` with the
+Ukrainian 8x8 cells. Both documents share the {format, blocks: [{name, lines, ...}]} shape and this rules class.
 """
 from __future__ import annotations
 
@@ -10,7 +13,11 @@ import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from plugins.base_game_rules import BaseGameRules
-from plugins.castlevania_sotn_xbla.strings_bin import is_document
+from plugins.castlevania_sotn_xbla import ps1_text, strings_bin
+
+
+def is_document(value: Any) -> bool:
+    return strings_bin.is_document(value) or ps1_text.is_document(value)
 
 
 class GameRules(BaseGameRules):
@@ -26,7 +33,7 @@ class GameRules(BaseGameRules):
 
     def get_file_formats(self) -> list:
         from core.formats import DEFAULT_FORMATS, FileFormat
-        return [FileFormat((".json",), "json", "SotN XBLA menu strings"), *DEFAULT_FORMATS[1:]]
+        return [FileFormat((".json",), "json", "SotN XBLA text"), *DEFAULT_FORMATS[1:]]
 
     def get_enter_char(self) -> str:
         return "\n"

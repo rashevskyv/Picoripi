@@ -1,0 +1,740 @@
+"""Castlevania: Symphony of the Night (XBLA / NocturneRecomp): the PS1-side game text (layer 4) as text units.
+
+The PS1-side text lives in the game's own image (``default.xex`` decrypted and title-updated: ``xex_image.bin``),
+one static table per language. NocturneRecomp's Ukrainian slot keeps the PS1 language index at 0 (English), so
+the Ukrainian text replaces the English entries at run time from ``mods/uk/game/MEDIA/ps1text_uk.bin``:
+a pool of new strings plus the pointer slots to point at them (``PTR``) and in-place byte writes (``RAW``).
+Scripts stay inside their own scene's data: a script read from allocated memory or from another scene's data
+crashes the game at its first box, so each body goes over the scene's own IT/DE/ES/FR bodies (the document's
+``free`` runs, unused while Ukrainian is on) as ``RAW`` records with a ``RAW`` write of the EN slot.
+Nothing in the image is edited on disk.
+
+Text kinds and their bytes:
+
+- ``menu``: the 8x8 cell font (``F_GAME.bin``), one byte a cell (``A``-``Z`` = 0x21.., ``a``-``z`` = 0x41..),
+  ``FF 00`` ends a string, ``01 xx`` draws cell ``xx - 0x80`` of ``latin1.bin``. Menu words, enemy names,
+  tactics names.
+- ``cstr``: a C string drawn through the 16x15 BIOS font: ASCII, Shift-JIS pairs, ``86 xx`` for cell ``xx``
+  of the game's 16x18 Latin-1 block at 0x82E04E78, ``@`` breaks a bestiary line. Relic, item and spell names
+  and descriptions, bestiary entries.
+- ``script``: a cutscene script (ASCII text, ``1A xx`` = ``latin1.bin`` cell ``xx - 0x80``, op codes), one
+  text unit per dialogue box; the six-pointer language table of the scene picks the script by language.
+
+Ukrainian letters: ``menu`` and ``script`` text reaches ``latin1.bin`` cells 0x80.. (``UA_CELLS``, drawn in
+the stock 8x8 style by ``cyrillic_sheet``); ``cstr`` text uses the BIOS font's own Cyrillic (Shift-JIS 0x84xx)
+and six ``86 00..05`` cells for Ґ Є Ї ґ є ї, written into the Latin-1 block by ``RAW`` records.
+
+Picoripi document (``source/ps1text.json``)::
+
+    {"format": "sotn-xbla-ps1text", "blocks": [{"name": ..., "kind": "menu|cstr|script", "lines": [...],
+                                                "slots": [[addr, ...], ...]}, ...]}
+
+Command line::
+
+    python -m plugins.castlevania_sotn_xbla.ps1_text unpack <xex_image.bin> <source dir>
+    python -m plugins.castlevania_sotn_xbla.ps1_text build <translation json> <stock fonts.zip> <mod dir>
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import struct
+import sys
+import zipfile
+from typing import Any, List, Optional, Tuple
+
+from plugins.castlevania_sotn import script as ps1_script
+
+FORMAT = "sotn-xbla-ps1text"
+BASE = 0x82000000
+MAGIC = b"SOTNPS1T"
+
+# Tables of the World release (the title-updated image). [language] arrays: EN JA IT DE ES FR.
+MENU_TABLE = 0x82E00A80
+MENU_COUNT = 550
+RELIC_TABLE = 0x82E04CD0
+RELIC_COUNT = 60
+ENEMY_NAMES_PTR = 0x82DFFBB0
+ENEMY_COUNT = 400
+BESTIARY = 0x82D3DA80
+BESTIARY_COUNT = 146
+TACTICS = 0x82D3E420
+TACTICS_COUNT = 29
+# Item definitions (equipment, accessories, food): {name (8x8 cells), description (C string)} per entry, EN array.
+ITEM_DEFS = 0x82DFAE50
+ITEM_COUNT = 217
+# Spell definitions: {name, description} C strings, EN array (the JA copy is 0xE0 below, FR 0xE0 above).
+SPELL_DEFS = 0x82DFD718
+SPELL_COUNT = 8
+SCRIPT_RANGE = (0x82C00000, 0x82E00000)
+LATIN1_BLOCK = 0x82E04E78  # 128 glyphs of 16x18, 36 bytes each (codes 0x8600..0x867F)
+
+# The 8x8 cell font's characters (sotn-decomp tools/sotn_str), as in the PS1 plugin.
+CELLS = (' !"#$%&\'()男+,-./' '0123456789:人手=玉?' '石ABCDEFGHIJKLMNO' 'PQRSTUVWXYZ[剣]盾_'
+         '書abcdefghijklmno' 'pqrstuvwxyz炎氷雷~女')
+CELL_OF = {ch: i for i, ch in reversed(list(enumerate(CELLS)))}
+
+# latin1.bin cells 0x80.. that Ukrainian text takes (the same numbering for menu `01 xx` and script `1A xx`).
+UA_CELLS = "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯ" "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя" "«»—’…"
+UA_CODE = {ch: 0x80 + i for i, ch in enumerate(UA_CELLS)}
+# cstr: Ukrainian-only letters in the Latin-1 block's unused cells; the rest is Shift-JIS Cyrillic.
+CSTR_PRIVATE = {"Ґ": 0, "Є": 1, "Ї": 2, "ґ": 3, "є": 4, "ї": 5}
+CSTR_LATIN = {"І": "I", "і": "i", "ʼ": "’"}
+
+# A tag: op and parameter bytes; ``@u.k`` stands for a pointer to op k of box u of the same script (jump targets,
+# re-pointed when the script is rebuilt). The game fills every pointer field after load: scripts are read from a
+# live guest dump (``NOCTURNE_DUMP_GUEST``), the file on disk holds zeros there.
+TAG_RE = re.compile(r"\{((?:[0-9A-F]{2}|@\d+\.\d+)(?: (?:[0-9A-F]{2}|@\d+\.\d+))*)\}")
+# Pointer fields inside script ops: byte offset of the first one, then every 4 bytes to the end of the op.
+PTR_FIELDS = {0x0C: 1, 0x0F: 1, 0x13: 1, 0x0E: 5}
+# Script op codes and their parameter byte counts (the rest take none).
+# Script op codes (PS1 plugin names) and their parameter byte counts; 0 = END ends a script, 1 = line break,
+# 6 = close box, 14 = SWITCH (4 bytes then nibble-pointer words), 26 (0x1A) = accent escape.
+SCRIPT_PARAMS = {op: sum(widths) for op, widths in ps1_script.PARAMS.items()}
+SCRIPT_END, SCRIPT_LF, SCRIPT_CLOSE, SCRIPT_SWITCH = 0, 1, 6, 14
+
+
+def _tag(data: bytes, symbols: Optional[dict] = None) -> str:
+    """``{XX ..}``; pointer fields whose value is in ``symbols`` ({address: "@u.k"}) show as the symbol."""
+    tokens = []
+    i = 0
+    first = PTR_FIELDS.get(data[0]) if symbols else None
+    while i < len(data):
+        if first is not None and i >= first and (i - first) % 4 == 0 and i + 4 <= len(data) \
+                and struct.unpack_from(">I", data, i)[0] in symbols:
+            tokens.append(symbols[struct.unpack_from(">I", data, i)[0]])
+            i += 4
+        else:
+            tokens.append(f"{data[i]:02X}")
+            i += 1
+    return "{" + " ".join(tokens) + "}"
+
+
+def _op_offsets(unit: bytes) -> List[int]:
+    """Offsets of the ops of one box (line breaks and glyphs excluded): what ``@u.k`` counts."""
+    offsets, i = [], 0
+    while i < len(unit):
+        if unit[i] < 0x20 and unit[i] not in (SCRIPT_LF, 0x1A):
+            offsets.append(i)
+        i += _op_len(unit, i)
+    return offsets
+
+
+def script_symbols(units: List[bytes], base: int) -> dict:
+    """{address: "@u.k"} for every op of the script at ``base`` (one box after the other)."""
+    symbols, at = {}, base
+    for u, unit in enumerate(units):
+        for k, off in enumerate(_op_offsets(unit)):
+            symbols[at + off] = f"@{u}.{k}"
+        at += len(unit)
+    return symbols
+
+
+def encode_body(units: List[str], base: int) -> bytes:
+    """The script bytes of the boxes at ``base``: ``@u.k`` pointers resolved to their new addresses."""
+    parts = [encode_unit(u) for u in units]
+    starts, at = [], 0
+    for data, _ in parts:
+        starts.append(at)
+        at += len(data)
+    out = bytearray()
+    for data, refs in parts:
+        data = bytearray(data)
+        for pos, u, k in refs:
+            offsets = _op_offsets(bytes(parts[u][0]))
+            if k >= len(offsets):
+                raise ValueError(f"script pointer @{u}.{k}: box {u} has {len(offsets)} ops")
+            struct.pack_into(">I", data, pos, base + starts[u] + offsets[k])
+        out += data
+    return bytes(out)
+
+
+def _latin1(pair: bytes) -> str:
+    """An accent escape ( / ): the cp1252 character of xx, or the raw tag when xx is none."""
+    try:
+        return pair[1:2].decode("cp1252") if pair[1] >= 0x80 else _tag(pair)
+    except UnicodeDecodeError:
+        return _tag(pair)
+
+
+# --- menu kind ----------------------------------------------------------------------------------------------
+
+def decode_menu(data: bytes) -> str:
+    out = []
+    i = 0
+    while i < len(data):
+        b = data[i]
+        if b == 0xFF:
+            out.append(_tag(data[i:i + 2]))
+            i += 2
+        elif b == 0x01 and i + 1 < len(data):
+            out.append(_latin1(data[i:i + 2]))
+            i += 2
+        elif b < len(CELLS):
+            out.append(CELLS[b])
+            i += 1
+        else:
+            out.append(_tag(data[i:i + 1]))
+            i += 1
+    return "".join(out)
+
+
+def encode_menu(text: str) -> bytes:
+    out = bytearray()
+    for i, part in enumerate(TAG_RE.split(text)):
+        if i % 2:  # a {XX ..} tag
+            out += bytes.fromhex(part)
+            continue
+        for ch in part:
+            if ch in UA_CODE:
+                out += bytes([0x01, UA_CODE[ch]])
+            elif ch in CELL_OF:
+                out.append(CELL_OF[ch])
+            elif 0x80 <= ord(ch) <= 0xFF or ch in "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ":
+                out += bytes([0x01, ch.encode("cp1252")[0]])
+            else:
+                raise ValueError(f"menu text: no cell for {ch!r}")
+    return bytes(out)
+
+
+# --- cstr kind ----------------------------------------------------------------------------------------------
+
+def decode_cstr(data: bytes) -> str:
+    out = []
+    i = 0
+    while i < len(data):
+        b = data[i]
+        if b == 0x86 and i + 1 < len(data):
+            out.append(bytes([data[i + 1] + 0x80]).decode("cp1252", "replace") if data[i + 1] >= 0x20
+                       else _tag(data[i:i + 2]))
+            i += 2
+        elif (0x81 <= b <= 0x9F or 0xE0 <= b <= 0xFC) and i + 1 < len(data):
+            try:
+                out.append(data[i:i + 2].decode("cp932"))
+            except UnicodeDecodeError:
+                out.append(_tag(data[i:i + 2]))
+            i += 2
+        elif 0x20 <= b < 0x7F:
+            out.append(chr(b))
+            i += 1
+        else:
+            out.append(_tag(data[i:i + 1]))
+            i += 1
+    return "".join(out)
+
+
+def encode_cstr(text: str) -> bytes:
+    out = bytearray()
+    for i, part in enumerate(TAG_RE.split(text)):
+        if i % 2:  # a {XX ..} tag
+            out += bytes.fromhex(part)
+            continue
+        for ch in part:
+            ch = CSTR_LATIN.get(ch, ch)
+            if ch in CSTR_PRIVATE:
+                out += bytes([0x86, CSTR_PRIVATE[ch]])
+            elif ord(ch) < 0x7F:
+                out.append(ord(ch))
+            else:
+                try:
+                    out += ch.encode("cp932")  # the BIOS font's own Shift-JIS glyphs (incl. Cyrillic 0x84xx)
+                except UnicodeEncodeError:
+                    if 0xA0 <= ord(ch) <= 0xFF:
+                        out += bytes([0x86, ord(ch) - 0x80])  # the Latin-1 block
+                    else:
+                        raise ValueError(f"cstr text: no glyph for {ch!r}") from None
+    return bytes(out)
+
+
+# --- script kind --------------------------------------------------------------------------------------------
+
+def _is_pointer(raw: bytes) -> bool:
+    """A guest pointer inside a script (the game fills them after load; the file on disk holds zeros)."""
+    return raw[0] in (0x82, 0x83) or raw == b"\0\0\0\0"
+
+
+def _op_len(data: bytes, i: int) -> int:
+    """Bytes of the op (or character) at i: ASCII 1, `1A xx` and Shift-JIS pairs 2, ops 1 + parameters."""
+    b = data[i]
+    if 0x20 <= b < 0x7F:
+        return 1
+    if b >= 0x80 or b == 0x1A:
+        return 2
+    if b == SCRIPT_SWITCH:
+        j = i + 5
+        while j + 4 <= len(data) and _is_pointer(data[j:j + 4]):
+            j += 4
+        return j - i
+    return 1 + SCRIPT_PARAMS.get(b, 0)
+
+
+def script_end(data: bytes) -> Optional[int]:
+    """Length of the script: up to and including its first END op."""
+    i = 0
+    while i < len(data):
+        if data[i] == SCRIPT_END:
+            return i + 1
+        i += _op_len(data, i)
+    return None
+
+
+def split_script(data: bytes) -> List[bytes]:
+    """One unit per dialogue box: the bytes up to and including each close-box op."""
+    units, start, i = [], 0, 0
+    while i < len(data):
+        n = _op_len(data, i)
+        if data[i] == SCRIPT_CLOSE:
+            units.append(data[start:i + n])
+            start = i + n
+        i += n
+    if start < len(data):
+        units.append(data[start:])
+    return units
+
+
+def decode_script(data: bytes, symbols: Optional[dict] = None) -> str:
+    out = []
+    i = 0
+    while i < len(data):
+        b = data[i]
+        n = _op_len(data, i)
+        chunk = data[i:i + n]
+        if 0x20 <= b < 0x7F:
+            out.append(chr(b))
+        elif b == 0x1A:
+            out.append(_latin1(chunk))
+        elif b >= 0x80:
+            try:
+                out.append(chunk.decode("cp932"))
+            except UnicodeDecodeError:
+                out.append(_tag(chunk, symbols))
+        elif b == SCRIPT_LF:
+            out.append("\n")
+        else:
+            out.append(_tag(chunk, symbols))
+        i += n
+    return "".join(out)
+
+
+def encode_script(text: str) -> bytes:
+    return encode_unit(text)[0]
+
+
+def encode_unit(text: str) -> Tuple[bytes, List[Tuple[int, int, int]]]:
+    """The bytes of one box and its ``@u.k`` pointer fields as (offset, u, k) (written as zeros)."""
+    out = bytearray()
+    refs = []
+    for i, part in enumerate(TAG_RE.split(text)):
+        if i % 2:  # a {XX ..} tag
+            for token in part.split():
+                if token.startswith("@"):
+                    u, k = token[1:].split(".")
+                    refs.append((len(out), int(u), int(k)))
+                    out += b"\0\0\0\0"
+                else:
+                    out.append(int(token, 16))
+            continue
+        for ch in part:
+            if ch == "\n":
+                out.append(SCRIPT_LF)
+            elif ch in UA_CODE:
+                out += bytes([0x1A, UA_CODE[ch]])
+            elif 0x20 <= ord(ch) < 0x7F:
+                out.append(ord(ch))
+            elif 0x80 <= ord(ch) <= 0xFF or ch in "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ":
+                out += bytes([0x1A, ch.encode("cp1252")[0]])
+            else:
+                try:
+                    out += ch.encode("cp932")
+                except UnicodeEncodeError:
+                    raise ValueError(f"script text: no glyph for {ch!r}") from None
+    return bytes(out), refs
+
+
+CODECS = {"menu": (decode_menu, encode_menu), "cstr": (decode_cstr, encode_cstr),
+          "script": (decode_script, encode_script)}
+
+
+# --- the image ----------------------------------------------------------------------------------------------
+
+class Image:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    def u32(self, address: int) -> int:
+        return struct.unpack_from(">I", self.data, address - BASE)[0]
+
+    def menu_string(self, address: int) -> bytes:
+        o = address - BASE
+        end = self.data.find(b"\xff\x00", o)
+        return self.data[o:end]
+
+    def cstring(self, address: int) -> bytes:
+        o = address - BASE
+        return self.data[o:self.data.find(b"\0", o)]
+
+    def pointer_array(self, address: int, count: int) -> List[int]:
+        return [self.u32(address + 4 * i) for i in range(count)]
+
+
+def _pointer_block(image: Image, name: str, kind: str, slots: List[int]) -> dict:
+    read = image.menu_string if kind == "menu" else image.cstring
+    decode = CODECS[kind][0]
+    lines = []
+    for slot in slots:
+        raw = read(image.u32(slot))
+        text = decode(raw)
+        assert CODECS[kind][1](text) == raw, f"{name}: {raw!r} does not round-trip ({text!r})"
+        lines.append(text)
+    return {"name": name, "kind": kind, "lines": lines, "slots": [[slot] for slot in slots]}
+
+
+def _language_blocks(image: Image, name: str, kind: str, table: int, count: int) -> dict:
+    """A [language] -> pointer array table: the EN block plus the other languages as context."""
+    arrays = image.pointer_array(table, 6)
+    block = _pointer_block(image, name, kind, [arrays[0] + 4 * i for i in range(count)])
+    read = image.menu_string if kind == "menu" else image.cstring
+    for lang, index in (("ja", 1), ("it", 2), ("de", 3), ("es", 4), ("fr", 5)):
+        if arrays[index] != arrays[0]:
+            block[lang] = [CODECS[kind][0](read(image.u32(arrays[index] + 4 * i))) for i in range(count)]
+    return block
+
+
+def _definition_blocks(image: Image) -> List[dict]:
+    """Item names and descriptions (entries that point at the empty string are unused) and the spells."""
+    names, descs = [], []
+    for i in range(ITEM_COUNT):
+        slot = ITEM_DEFS + 8 * i
+        if image.menu_string(image.u32(slot)):
+            names.append(slot)
+        if image.cstring(image.u32(slot + 4)):
+            descs.append(slot + 4)
+    return [_pointer_block(image, "item names", "menu", names),
+            _pointer_block(image, "item descriptions", "cstr", descs),
+            _pointer_block(image, "spell names", "cstr", [SPELL_DEFS + 8 * i for i in range(SPELL_COUNT)]),
+            _pointer_block(image, "spell descriptions", "cstr", [SPELL_DEFS + 4 + 8 * i for i in range(SPELL_COUNT)])]
+
+
+def _script_tables(image: Image) -> List[Tuple[int, Tuple[int, ...], int]]:
+    """The six-pointer (EN JA IT DE ES FR) language tables of the cutscene scripts, with the EN script length:
+    six image pointers, at least five distinct, whose EN target parses to an END with some English words."""
+    data = image.data
+    lo, hi = SCRIPT_RANGE
+    found = []
+    o = 0
+    while o + 24 <= len(data):
+        v = struct.unpack_from(">6I", data, o)
+        if all(lo <= x < hi for x in v) and len(set(v)) >= 5 and v[1] != v[0]                 and (not found or BASE + o >= found[-1][0] + 24):
+            n = script_end(data[v[0] - BASE:v[0] - BASE + 0x2000])
+            if n and len(re.findall(rb"[A-Za-z]{2,}[ .,!?']", data[v[0] - BASE:v[0] - BASE + n])) >= 3:
+                found.append((BASE + o, v, n))
+        o += 4
+    return found
+
+
+def _script_blocks(image: Image) -> List[dict]:
+    blocks = []
+    for table, v, size in _script_tables(image):
+        block = {"name": f"script {table:08X}", "kind": "script", "table": table, "lines": [], "slots": [],
+                 "size": size}
+        for lang, index in (("en", 0), ("ja", 1), ("it", 2), ("de", 3), ("es", 4), ("fr", 5)):
+            start = v[index] - BASE
+            n = script_end(image.data[start:start + 0x2000]) or 0
+            body = image.data[start:start + n]
+            block.setdefault("bodies", []).append([v[index], n])
+            raw = split_script(body)
+            units = [decode_script(u, script_symbols(raw, v[index])) for u in raw]
+            if lang == "en":
+                assert encode_body(units, v[index]) == body, f"script {table:08X} does not round-trip"
+                block["lines"] = units
+                block["slots"] = [[] for _ in units]
+            else:
+                block[lang] = units
+        blocks.append(block)
+    return blocks
+
+
+def free_runs(image: Image, blocks: List[dict]) -> List[List[int]]:
+    """[start, end) image spans free while Ukrainian is active: the IT/DE/ES/FR script bodies, merged where only
+    zero padding lies between two of them."""
+    spans = sorted((a, a + n) for b in blocks if b["kind"] == "script" for a, n in b["bodies"][2:])
+    runs: List[List[int]] = []
+    for a, end in spans:
+        if runs and a >= runs[-1][1] and not any(image.data[runs[-1][1] - BASE:a - BASE]):
+            runs[-1][1] = max(runs[-1][1], end)
+        else:
+            runs.append([a, end])
+    return runs
+
+
+def unpack(image_path: str) -> dict:
+    with open(image_path, "rb") as f:
+        image = Image(f.read())
+    scripts = _script_blocks(image)
+    blocks = [
+        _language_blocks(image, "menu words", "menu", MENU_TABLE, MENU_COUNT),
+        _language_blocks(image, "relics", "cstr", RELIC_TABLE, RELIC_COUNT),
+        _pointer_block(image, "enemy names", "menu", [image.u32(ENEMY_NAMES_PTR) + 4 * i for i in range(ENEMY_COUNT)]),
+        _pointer_block(image, "bestiary", "cstr", [BESTIARY + 4 * i for i in range(BESTIARY_COUNT)]),
+        _pointer_block(image, "tactics", "menu", [TACTICS + 4 * i for i in range(TACTICS_COUNT)]),
+        *_definition_blocks(image),
+        *scripts,
+    ]
+    return {"format": FORMAT, "free": free_runs(image, scripts), "blocks": blocks}
+
+
+# --- the Cyrillic 8x8 cells (latin1.bin) -------------------------------------------------------------------
+
+# Hand-drawn in the stock F_GAME style: 8 rows of 8; capitals on rows 0-6, lowercase x-height on rows 2-6,
+# row 7 for descenders. Letters that are a Latin glyph (А=A, а=a, ...) are copied from F_GAME at build time.
+HOMOGLYPHS = {"А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C",
+              "Т": "T", "Х": "X", "І": "I", "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y",
+              "х": "x", "і": "i"}
+DRAWN = {
+    "Б": [".######.", ".#......", ".#......", ".#####..", ".#....#.", ".#....#.", ".#####..", "........"],
+    "Г": [".######.", ".#......", ".#......", ".#......", ".#......", ".#......", ".#......", "........"],
+    "Ґ": ["......#.", ".######.", ".#......", ".#......", ".#......", ".#......", ".#......", "........"],
+    "Д": ["..####..", "..#..#..", "..#..#..", "..#..#..", "..#..#..", ".######.", ".#....#.", ".#....#."],
+    "Є": ["...###..", "..#...#.", ".#......", ".####...", ".#......", "..#...#.", "...###..", "........"],
+    "Ж": ["#..#..#.", "#..#..#.", ".#.#.#..", "..###...", ".#.#.#..", "#..#..#.", "#..#..#.", "........"],
+    "З": ["..####..", ".#....#.", "......#.", "...###..", "......#.", ".#....#.", "..####..", "........"],
+    "И": [".#....#.", ".#...##.", ".#..#.#.", ".#.#..#.", ".##...#.", ".#....#.", ".#....#.", "........"],
+    "Ї": ["...###..", "....#...", "....#...", "....#...", "....#...", "....#...", "...###..", "........"],
+    "Й": [".#....#.", ".#...##.", ".#..#.#.", ".#.#..#.", ".##...#.", ".#....#.", ".#....#.", "........"],
+    "Л": ["..#####.", "..#...#.", "..#...#.", "..#...#.", "..#...#.", ".##...#.", ".#....#.", "........"],
+    "П": [".######.", ".#....#.", ".#....#.", ".#....#.", ".#....#.", ".#....#.", ".#....#.", "........"],
+    "У": [".#....#.", ".#....#.", ".#....#.", "..#####.", "......#.", ".#....#.", "..####..", "........"],
+    "Ф": ["...##...", "..####..", ".#.##.#.", ".#.##.#.", ".#.##.#.", "..####..", "...##...", "........"],
+    "Ц": [".#...#..", ".#...#..", ".#...#..", ".#...#..", ".#...#..", ".#...#..", ".######.", "......#."],
+    "Ч": [".#....#.", ".#....#.", ".#....#.", "..#####.", "......#.", "......#.", "......#.", "........"],
+    "Ш": ["#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#######.", "........"],
+    "Щ": ["#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#######.", "......#."],
+    "Ь": [".#......", ".#......", ".#......", ".#####..", ".#....#.", ".#....#.", ".#####..", "........"],
+    "Ю": [".#..##..", ".#.#..#.", ".#.#..#.", ".###..#.", ".#.#..#.", ".#.#..#.", ".#..##..", "........"],
+    "Я": ["..#####.", ".#....#.", ".#....#.", "..#####.", "...#..#.", "..#...#.", ".#....#.", "........"],
+    "б": ["...####.", "..#.....", ".#......", ".#####..", ".##...#.", ".#....#.", "..####..", "........"],
+    "в": ["........", "........", ".####...", ".#...#..", ".####...", ".#...#..", ".####...", "........"],
+    "г": ["........", "........", ".#####..", ".#......", ".#......", ".#......", ".#......", "........"],
+    "ґ": [".....#..", ".....#..", ".#####..", ".#......", ".#......", ".#......", ".#......", "........"],
+    "д": ["........", "........", "..####..", "..#..#..", "..#..#..", "..#..#..", ".######.", ".#....#."],
+    "є": ["........", "........", "..####..", ".#....#.", ".####...", ".#......", "..####..", "........"],
+    "ж": ["........", "........", "#..#..#.", ".#.#.#..", "..###...", ".#.#.#..", "#..#..#.", "........"],
+    "з": ["........", "........", "..####..", "......#.", "...###..", "......#.", "..####..", "........"],
+    "и": ["........", "........", ".#....#.", ".#...##.", ".#..#.#.", ".##...#.", ".#....#.", "........"],
+    "ї": ["..#..#..", "........", ".#....#.", ".#...##.", "....#...", "....#...", "...###..", "........"],
+    "й": ["..#..#..", "...##...", ".#....#.", ".#...##.", ".#..#.#.", ".##...#.", ".#....#.", "........"],
+    "к": ["........", "........", ".#...#..", ".#..#...", ".###....", ".#..#...", ".#...#..", "........"],
+    "л": ["........", "........", "..#####.", "..#...#.", "..#...#.", ".##...#.", ".#....#.", "........"],
+    "м": ["........", "........", ".#....#.", ".##..##.", ".#.##.#.", ".#....#.", ".#....#.", "........"],
+    "н": ["........", "........", ".#....#.", ".#....#.", ".######.", ".#....#.", ".#....#.", "........"],
+    "п": ["........", "........", ".######.", ".#....#.", ".#....#.", ".#....#.", ".#....#.", "........"],
+    "т": ["........", "........", ".#####..", "...#....", "...#....", "...#....", "...#....", "........"],
+    "ф": ["...#....", "...#....", "..###...", ".#.#.#..", ".#.#.#..", "..###...", "...#....", "...#...."],
+    "ц": ["........", "........", ".#...#..", ".#...#..", ".#...#..", ".#...#..", ".######.", "......#."],
+    "ч": ["........", "........", ".#....#.", ".#....#.", "..#####.", "......#.", "......#.", "........"],
+    "ш": ["........", "........", "#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#######.", "........"],
+    "щ": ["........", "........", "#..#..#.", "#..#..#.", "#..#..#.", "#..#..#.", "#######.", "......#."],
+    "ь": ["........", "........", ".#......", ".#......", ".#####..", ".#....#.", ".#####..", "........"],
+    "ю": ["........", "........", ".#..##..", ".#.#..#.", ".###..#.", ".#.#..#.", ".#..##..", "........"],
+    "я": ["........", "........", "..#####.", ".#....#.", "..#####.", "..#...#.", ".#....#.", "........"],
+    "«": ["........", "........", "...#.#..", "..#.#...", ".#.#....", "..#.#...", "...#.#..", "........"],
+    "»": ["........", "........", "..#.#...", "...#.#..", "....#.#.", "...#.#..", "..#.#...", "........"],
+    "—": ["........", "........", "........", "........", "########", "........", "........", "........"],
+    "’": ["...##...", "....#...", "...#....", "........", "........", "........", "........", "........"],
+    "…": ["........", "........", "........", "........", "........", "........", "#..#..#.", "........"],
+}
+# Marks above the 8 base rows (rows 0-2 of the 11-row cell): Й's breve and Ї's dots.
+MARKS = {"Й": ["..#..#..", "...##...", "........"], "Ї": ["..#..#..", "........", "........"]}
+# the 'ї' and 'й' above carry their marks inside the base rows (lowercase has room)
+DRAWN["ї"] = ["..#..#..", "........", "...##...", "....#...", "....#...", "....#...", "...###..", "........"]
+
+SHEET_STRIDE, CELL_HEIGHT, BASE_TOP, INK = 64, 11, 3, 6
+F_GAME_ASCII = 0x30000
+
+
+def _game_cell(game_font: bytes, ch: str) -> List[str]:
+    index = CELL_OF[ch]
+    o = F_GAME_ASCII + (index // 16) * 8 * SHEET_STRIDE + (index % 16) * 4
+    rows = []
+    for y in range(8):
+        row = ""
+        for x in range(8):
+            b = game_font[o + y * SHEET_STRIDE + x // 2]
+            row += "#" if ((b >> 4) if x & 1 else (b & 0xF)) else "."
+        rows.append(row)
+    return rows
+
+
+def cyrillic_sheet(stock_sheet: bytes, game_font: bytes) -> bytes:
+    """latin1.bin with the UA_CELLS drawn into cells 0x80..; the stock cells after them stay."""
+    sheet = bytearray(stock_sheet)
+    for ch, code in UA_CODE.items():
+        base = _game_cell(game_font, HOMOGLYPHS[ch]) if ch in HOMOGLYPHS else DRAWN[ch]
+        rows = MARKS.get(ch, ["........"] * BASE_TOP) + base
+        cell = code - 0x80
+        for y, row in enumerate(rows):
+            for x, px in enumerate(row):
+                o = (cell // 16 * CELL_HEIGHT + y) * SHEET_STRIDE + (cell % 16) * 4 + x // 2
+                if x & 1:
+                    sheet[o] = (sheet[o] & 0x0F) | ((INK if px == "#" else 0) << 4)
+                else:
+                    sheet[o] = (sheet[o] & 0xF0) | (INK if px == "#" else 0)
+    return bytes(sheet)
+
+
+# The six cstr-only letters as 16x18 BIOS-style glyphs (the Latin-1 block's cell size), composed from the
+# BIOS font's С с I i Г г.
+BIOS_GLYPHS = {
+    "Ґ": ["...........#....", "...........#....", "....#########...", "....#...........", "....#...........",
+          "....#...........", "....#...........", "....#...........", "....#...........", "....#...........",
+          "....#...........", "....#...........", "....#...........", "....#...........", "....#...........",
+          "....#...........", "................", "................"],
+    "Є": ["................", "................", "................", "................", ".....#####......",
+          "...##.....##....", "...#.......#....", "..#.........#...", "..#.............", "..#.............",
+          "..#..#####......", "..#.............", "..#.............", "..#.............", "...#.......#....",
+          "...##.....##....", ".....#####......", "................"],
+    "Ї": [".....##...##....", ".....##...##....", "................", "................", ".......#........",
+          ".......#........", ".......#........", ".......#........", ".......#........", ".......#........",
+          ".......#........", ".......#........", ".......#........", ".......#........", ".......#........",
+          ".......#........", ".......#........", "................"],
+    "ґ": ["................", "................", "................", "................", "................",
+          "..........#.....", "..........#.....", "....#######.....", "....#...........", "....#...........",
+          "....#...........", "....#...........", "....#...........", "....#...........", "....#...........",
+          "....#...........", "....#...........", "................"],
+    "є": ["................", "................", "................", "................", "................",
+          "................", "................", "................", ".....####.......", "....#....#......",
+          "...#......#.....", "...#............", "...#.#####......", "...#............", "...#......#.....",
+          "....#....#......", ".....####.......", "................"],
+    "ї": ["................", "................", "................", "................", ".....##...##....",
+          ".....##...##....", "................", "................", ".......#........", ".......#........",
+          ".......#........", ".......#........", ".......#........", ".......#........", ".......#........",
+          ".......#........", ".......#........", "................"],
+}
+
+
+def bios_glyph_bytes(rows: List[str]) -> bytes:
+    return b"".join(struct.pack(">H", int(row.replace("#", "1").replace(".", "0"), 2)) for row in rows)
+
+
+# --- the patch file -----------------------------------------------------------------------------------------
+
+def build_patch(doc: dict) -> bytes:
+    pool = bytearray()
+    ptrs: List[Tuple[int, int]] = []
+    raws: List[Tuple[int, bytes]] = []
+
+    def put(data: bytes) -> int:
+        off = len(pool)
+        pool.extend(data)
+        while len(pool) % 4:
+            pool.append(0)
+        return off
+
+    free = [list(run) for run in doc.get("free", [])]
+    # The free runs over a scene's own IT/DE/ES/FR bodies (fixed before any run is consumed).
+    homes = {block["name"]: [r for r in free if any(r[0] <= a < r[1] for a, _ in block.get("bodies", [])[2:])]
+             for block in doc["blocks"] if block["kind"] == "script"}
+
+    def place(data: bytes, runs: List[List[int]]) -> int:
+        """The in-image home of a script body: the smallest of the scene's free runs that holds it."""
+        fit = min((r for r in runs if r[1] - r[0] >= len(data)), key=lambda r: r[1] - r[0], default=None)
+        if fit is None:
+            raise ValueError(f"no free image run holds a script of {len(data)} bytes")
+        at = fit[0]
+        fit[0] += (len(data) + 3) & ~3
+        return at
+
+    for block in doc["blocks"]:
+        kind = block["kind"]
+        encode = CODECS[kind][1]
+        if kind == "script":
+            body = encode_body(block["lines"], 0)  # the length first, the home decides the pointers
+            if homes[block["name"]]:
+                at = place(body, homes[block["name"]])
+                raws.append((at, encode_body(block["lines"], at)))
+                raws.append((int(block["table"]), struct.pack(">I", at)))
+            else:
+                raise ValueError(f"{block['name']}: no free runs of its own scene (document from an old unpack)")
+            continue
+        end = b"\xff\x00" if kind == "menu" else b"\0"
+        for line, slots in zip(block["lines"], block["slots"]):
+            off = put(encode(line) + end)
+            ptrs.extend((slot, off) for slot in slots)
+    for ch, cell in CSTR_PRIVATE.items():
+        raws.append((LATIN1_BLOCK + cell * 36, bios_glyph_bytes(BIOS_GLYPHS[ch])))
+
+    out = bytearray(MAGIC + struct.pack(">II", 1, len(pool)) + pool)
+    out += struct.pack(">I", len(ptrs))
+    for slot, off in ptrs:
+        out += struct.pack(">II", slot, off)
+    out += struct.pack(">I", len(raws))
+    for address, data in raws:
+        out += struct.pack(">II", address, len(data)) + data + b"\0" * (-len(data) % 4)
+    return bytes(out)
+
+
+FONT_MAGIC = b"SOTNPS1F"
+CELL_BYTES = CELL_HEIGHT * 4
+
+
+def font_cells(sheets: dict) -> bytes:
+    """ps1font_uk.bin: only the cells UA_CELLS take, cut from ``sheets`` ({0: latin1.bin, 1: latin1_upres.bin} as
+    cyrillic_sheet() made them). Little-endian: magic, u32 version 1, u32 n, then n x {u8 code, u8 sheet, u16 0,
+    44 bytes = one 8x11 cell, 4 bytes a row, left pixel in the low nibble}. The port writes them over the game's
+    loaded sheets while the Ukrainian language is active and puts the stock cells back for the others."""
+    records = []
+    for index, sheet in sorted(sheets.items()):
+        for code in sorted(UA_CODE.values()):
+            cell = code - 0x80
+            rows = [sheet[(cell // 16 * CELL_HEIGHT + y) * SHEET_STRIDE + (cell % 16) * 4:][:4] for y in range(CELL_HEIGHT)]
+            records.append(struct.pack("<BBH", code, index, 0) + b"".join(rows))
+    return FONT_MAGIC + struct.pack("<II", 1, len(records)) + b"".join(records)
+
+
+def build_font_cells(stock_zip: str) -> bytes:
+    """The Ukrainian cells drawn against the stock sheets of fonts.zip (an input only; the zip is not shipped)."""
+    with zipfile.ZipFile(stock_zip) as z:
+        game_font = z.read("F_GAME.bin")
+        return font_cells({i: cyrillic_sheet(z.read(name), game_font)
+                           for i, name in enumerate(("latin1.bin", "latin1_upres.bin"))})
+
+
+def _write(path: str, data: bytes) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def is_document(value: Any) -> bool:
+    return isinstance(value, dict) and value.get("format") == FORMAT and isinstance(value.get("blocks"), list)
+
+
+def main(argv: List[str]) -> int:
+    if len(argv) == 3 and argv[0] == "unpack":
+        doc = unpack(argv[1])
+        os.makedirs(argv[2], exist_ok=True)
+        path = os.path.join(argv[2], "ps1text.json")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(doc, f, ensure_ascii=False, indent=1)
+        for block in doc["blocks"]:
+            print(f"{block['name']}: {len(block['lines'])} units")
+        print("wrote", path)
+        return 0
+    if len(argv) == 4 and argv[0] == "build":
+        with open(argv[1], encoding="utf-8") as f:
+            doc = json.load(f)
+        patch = build_patch(doc)
+        _write(os.path.join(argv[3], "game", "MEDIA", "ps1text_uk.bin"), patch)
+        cells = build_font_cells(argv[2])
+        _write(os.path.join(argv[3], "game", "MEDIA", "ps1font_uk.bin"), cells)
+        print(f"ps1text_uk.bin: {len(patch)} bytes, ps1font_uk.bin: {len(cells)} bytes, under {argv[3]}/game/MEDIA")
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

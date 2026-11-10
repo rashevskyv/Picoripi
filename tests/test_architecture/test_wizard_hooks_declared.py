@@ -32,6 +32,7 @@ BASELINE = {
     "castlevania_mof": "owner source is not a disc image (folders); the user prepares the folder or files",
     "castlevania_sotn": "owner source is not a disc image (folders); the user prepares the folder or files",
     "castlevania_sotn_saturn": "owner source is not a disc image (folders); the user prepares the folder or files",
+    "castlevania_sotn_xbla": "owner source is the recomp's extracted MEDIA folder and the decrypted default.xex image; the user prepares the files",
     "code_name_steam": "3DS game with no unpack hook: the wizard unpacks its whole image (images.extract_3ds_set); a hook would read only the text",
     "code_of_princess": "owner source is not a disc image (folders); the user prepares the folder or files",
     "corpse_party": "owner source is not a disc image (folders); the user prepares the folder or files",

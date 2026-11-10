@@ -1,16 +1,15 @@
 """Castlevania: Symphony of the Night (XBLA): the strings_<code>.bin codec and the plugin's document save.
 
 The unit tests use a synthetic table; the real-data test round-trips every shipped strings file and skips when the
-recomp worktree assets are missing.
+stock files (``source/MEDIA`` in the owner workspace, see ``tests/romhacking_root.py``) are missing.
 """
-from pathlib import Path
-
 import pytest
 
+import romhacking_root
 from plugins.castlevania_sotn_xbla import strings_bin
 from plugins.castlevania_sotn_xbla.rules import GameRules
 
-MEDIA = Path(r"D:\git\dev\sotn-switch-ua\assets\xbla-world\MEDIA")
+MEDIA = romhacking_root.under(r"Castlevania\Symphony of the Night\Xbox 360\source\MEDIA")
 ENTRIES = [
     {"text": "START GAME", "font": "Arial\0", "scale": 750},
     {"text": "", "font": "\0", "scale": 0},  # an empty text and a lone 00 put the next text at an odd offset

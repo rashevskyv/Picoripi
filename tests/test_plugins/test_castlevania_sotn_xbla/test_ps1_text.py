@@ -1,0 +1,138 @@
+"""Castlevania: Symphony of the Night (XBLA): the PS1-side text codecs, the patch file and the Ukrainian 8x8 cells.
+
+The unit tests use synthetic bytes; the real-data test unpacks the decrypted game image (``source/xex_image.bin`` in
+the owner workspace, see ``tests/romhacking_root.py``) and skips when it is missing.
+"""
+import struct
+
+import pytest
+
+import romhacking_root
+from plugins.castlevania_sotn_xbla import ps1_text as P
+from plugins.castlevania_sotn_xbla.rules import GameRules
+
+IMAGE = romhacking_root.under(r"Castlevania\Symphony of the Night\Xbox 360\source\xex_image.bin")
+
+
+def test_menu_cells_round_trip_and_ukrainian_letters_take_latin1_cells():
+    raw = b"\x2d\x4f\x4e\x53\x54\x45\x52\x00\x56\x49\x41\x4c\x00\x11"  # "Monster vial 1"
+    assert P.decode_menu(raw) == "Monster vial 1"
+    assert P.encode_menu("Monster vial 1") == raw
+    assert P.encode_menu("Ґ") == bytes([0x01, P.UA_CODE["Ґ"]])
+    assert P.decode_menu(b"\x01\xc9") == "É"
+    assert P.encode_menu("É{FF 00}") == b"\x01\xc9\xff\x00"
+
+
+def test_cstr_uses_shift_jis_cyrillic_and_private_cells_for_the_ukrainian_only_letters():
+    raw = b"Displays enemy\x81fs name"
+    assert P.decode_cstr(raw) == "Displays enemy’s name"
+    assert P.encode_cstr("Displays enemy’s name") == raw
+    assert P.encode_cstr("Сувій феї") == "Сув".encode("cp932") + b"i" + "й феї"[:-1].encode("cp932") + b"\x86\x05"
+    assert P.encode_cstr("Ґ") == b"\x86\x00" and P.decode_cstr(b"\x86\x69") == "é"
+    with pytest.raises(ValueError):
+        P.encode_cstr("\u0100")
+
+
+def test_script_splits_at_close_box_and_round_trips_ops_newlines_and_accents():
+    body = b"\x0c\0\0\0\0\x02\x04Die monster.\x01\x03\x1cYou don't\x06\x05\x01\x81\x1a\xc9t\x1a\xe9\x06\x00"
+    units = P.split_script(body)
+    assert len(units) == 3 and units[0].endswith(b"\x06") and units[2] == b"\x00"
+    text = P.decode_script(units[0])
+    assert text == "{0C 00 00 00 00}{02 04}Die monster.\n{03 1C}You don't{06}"
+    assert P.decode_script(units[1]) == "{05 01 81}Été{06}"
+    assert b"".join(P.encode_script(P.decode_script(u)) for u in units) == body
+    assert P.encode_script("Її") == bytes([0x1A, P.UA_CODE["Ї"], 0x1A, P.UA_CODE["ї"]])
+    assert P.script_end(body) == len(body)
+
+
+def test_script_jump_pointers_are_symbolic_and_follow_the_text():
+    base = 0x82D55910
+    # box 0: a SWITCH op whose second pointer jumps to op 0 of box 1 (the 0x19 label); box 1: label, text, close.
+    raw = [bytes.fromhex("0E8314E7CE") + struct.pack(">I", base + 12) + b"Hi\x06", b"\x19\x03\x08ok\x06", b"\x00"]
+    units = [P.decode_script(u, P.script_symbols(raw, base)) for u in raw]
+    assert units[0] == "{0E 83 14 E7 CE @1.0}Hi{06}" and units[1] == "{19}{03 08}ok{06}"
+    assert P.encode_body(units, base) == b"".join(raw)
+    units[0] = "{0E 83 14 E7 CE @1.0}Привіт{06}"  # longer text: the jump still lands on the label
+    body = P.encode_body(units, 0x82D55E18)
+    assert struct.unpack_from(">I", body, 5)[0] == 0x82D55E18 + body.index(b"\x19")
+    with pytest.raises(ValueError):
+        P.encode_body(["{0C @1.9}{06}", "{00}"], base)
+
+
+def test_build_patch_lays_out_pool_pointers_and_raw_writes():
+    doc = {"format": P.FORMAT, "blocks": [
+        {"name": "relics", "kind": "cstr", "lines": ["Душа"], "slots": [[0x82E04730, 0x82E04734]]}]}
+    data = P.build_patch(doc)
+    assert data[:8] == P.MAGIC and struct.unpack_from(">II", data, 8) == (1, 12)
+    assert data[16:25] == "Душа".encode("cp932") + b"\0"
+    at = 28
+    n = struct.unpack_from(">I", data, at)[0]
+    assert n == 2
+    ptrs = [struct.unpack_from(">II", data, at + 4 + 8 * i) for i in range(n)]
+    assert ptrs == [(0x82E04730, 0), (0x82E04734, 0)]
+    at += 4 + 8 * n
+    m = struct.unpack_from(">I", data, at)[0]
+    assert m == len(P.CSTR_PRIVATE)
+    address, length = struct.unpack_from(">II", data, at + 4)
+    assert (address, length) == (P.LATIN1_BLOCK, 36)
+    assert data[at + 12:at + 12 + 36] == P.bios_glyph_bytes(P.BIOS_GLYPHS["Ґ"])
+
+
+def test_build_patch_places_scripts_in_the_smallest_free_run_of_their_own_scene():
+    # Runs: a big one of another scene, the scene's own ES body (0x100 B) and FR body (0x10 B).
+    free = [[0x82C00000, 0x82C01000], [0x82D56000, 0x82D56100], [0x82D55E18, 0x82D55E28]]
+    bodies = [[0x82D55910, 0x278], [0x82D55B88, 0x290], [0x82D56300, 0x80], [0x82D56600, 0x80],
+              [0x82D56000, 0x100], [0x82D55E18, 0x10]]
+    doc = {"format": P.FORMAT, "free": free, "blocks": [
+        {"name": "s", "kind": "script", "table": 0x82D55DEC, "bodies": bodies, "lines": ["Hi{06}", "{00}"],
+         "slots": [[], []]}]}
+    data = P.build_patch(doc)
+    assert struct.unpack_from(">II", data, 8) == (1, 0) and struct.unpack_from(">I", data, 16) == (0,)
+    assert struct.unpack_from(">I", data, 20) == (2 + len(P.CSTR_PRIVATE),)
+    assert data[24:36] == struct.pack(">II", 0x82D55E18, 4) + b"Hi\x06\x00"
+    assert data[36:48] == struct.pack(">II", 0x82D55DEC, 4) + struct.pack(">I", 0x82D55E18)
+    with pytest.raises(ValueError):  # the other scene's run never takes this scene's body
+        P.build_patch({"format": P.FORMAT, "free": [free[0], [0x82D55E18, 0x82D55E1A]], "blocks": doc["blocks"]})
+
+
+def test_cyrillic_sheet_copies_homoglyphs_from_the_game_font_and_draws_the_rest():
+    game = bytearray(0x30000 + 6 * 8 * P.SHEET_STRIDE)
+    a = P.CELL_OF["A"]
+    for y in range(8):  # a solid 8x8 'A' cell
+        o = P.F_GAME_ASCII + (a // 16) * 8 * P.SHEET_STRIDE + (a % 16) * 4 + y * P.SHEET_STRIDE
+        game[o:o + 4] = b"\x11\x11\x11\x11"
+    sheet = P.cyrillic_sheet(bytes(16 * 8 * P.SHEET_STRIDE * P.CELL_HEIGHT // 8), bytes(game))
+    cell = P.UA_CODE["А"] - 0x80
+    row = (cell // 16 * P.CELL_HEIGHT + P.BASE_TOP) * P.SHEET_STRIDE + (cell % 16) * 4
+    assert sheet[row:row + 4] == bytes([P.INK | P.INK << 4] * 4)
+    cell = P.UA_CODE["Б"] - 0x80
+    row = (cell // 16 * P.CELL_HEIGHT + P.BASE_TOP) * P.SHEET_STRIDE + (cell % 16) * 4
+    assert sheet[row:row + 4].hex() == "60666606"  # ".######." as low-nibble-first pixels
+    assert len(P.UA_CELLS) == len(set(P.UA_CELLS)) and all(ch in P.HOMOGLYPHS or ch in P.DRAWN for ch in P.UA_CELLS)
+    cells = P.font_cells({0: sheet, 1: sheet})
+    assert cells[:8] == P.FONT_MAGIC and struct.unpack_from("<II", cells, 8) == (1, 2 * len(P.UA_CELLS))
+    record = cells[16 + 48 * sorted(P.UA_CODE.values()).index(P.UA_CODE["Б"]):][:48]
+    assert record[:4] == bytes([P.UA_CODE["Б"], 0, 0, 0]) and record[4 + 4 * P.BASE_TOP:][:4].hex() == "60666606"
+
+
+def test_rules_accept_the_document_and_keep_slots_on_save():
+    doc = {"format": P.FORMAT, "blocks": [{"name": "relics", "kind": "cstr", "lines": ["Soul of Bat"],
+                                           "slots": [[0x82E04730]]}]}
+    rules = GameRules()
+    data, names = rules.load_data_from_json_obj(doc)
+    assert data == [["Soul of Bat"]] and names == {"0": "relics"}
+    saved = rules.save_data_to_json_obj([["Душа кажана"]], names)
+    assert saved["blocks"][0]["slots"] == [[0x82E04730]] and saved["blocks"][0]["lines"] == ["Душа кажана"]
+    assert P.is_document(saved)
+
+
+def test_real_image_unpacks_every_table_byte_exact():
+    if not IMAGE.is_file():
+        pytest.skip(f"no decrypted image at {IMAGE}")
+    doc = P.unpack(str(IMAGE))
+    by = {b["name"]: b for b in doc["blocks"]}
+    assert by["relics"]["lines"][0] == "Soul of Bat" and by["item names"]["lines"][1] == "Monster vial 1"
+    assert by["spell names"]["lines"][0] == "Dark Metamorphosis"
+    scripts = [b for b in doc["blocks"] if b["kind"] == "script"]
+    assert len(scripts) == 27 and by["script 82D55DEC"]["lines"][0].endswith("in this world!{03 30}{06}")
+    assert by["script 82D55DEC"]["ja"][0].endswith("お前の住む世界ではない。{03 3C}{06}")
