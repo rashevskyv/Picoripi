@@ -54,6 +54,7 @@ Each plugin opens the images listed here. When you add an image, the wizard matc
 | Castlevania: Mirror of Fate | Not checked by ID | — | EUR | 3DS; the plugin reads no id |
 | Castlevania: Symphony of the Night (PlayStation) | Serial | SLUS-00067 | USA | PlayStation |
 | Castlevania: Symphony of the Night (Saturn) | Not checked by ID | — | Not stated | Sega Saturn release |
+| Castlevania: Symphony of the Night (XBLA) | Not checked by ID | — | World | XBLA default.xex data via NocturneRecomp |
 | Castlevania: The Dracula X Chronicles (PSP) | Serial | ULKS-46155 | USA | PSP, English |
 | Code Name: S.T.E.A.M. | Not checked by ID | — | EUR | 3DS |
 | Code of Princess | Not checked by ID | — | Not stated | 3DS, and Switch EX; the plugin reads no id |

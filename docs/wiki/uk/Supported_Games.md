@@ -53,6 +53,7 @@ tokens: 16.5k
 | Castlevania: Mirror of Fate | ID не перевіряється | — | Європа | 3DS; the plugin reads no id |
 | Castlevania: Symphony of the Night (PlayStation) | Серійний номер | SLUS-00067 | США | PlayStation |
 | Castlevania: Symphony of the Night (Saturn) | ID не перевіряється | — | Не вказано | Sega Saturn release |
+| Castlevania: Symphony of the Night (XBLA) | ID не перевіряється | — | World | XBLA default.xex data via NocturneRecomp |
 | Castlevania: The Dracula X Chronicles (PSP) | Серійний номер | ULKS-46155 | США | PSP, English |
 | Code Name: S.T.E.A.M. | ID не перевіряється | — | Європа | 3DS |
 | Code of Princess | ID не перевіряється | — | Не вказано | 3DS, and Switch EX; the plugin reads no id |
