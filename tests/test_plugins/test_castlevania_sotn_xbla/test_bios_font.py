@@ -28,6 +28,8 @@ def test_asset_holds_the_cyrillic_table_and_the_private_cells_squeeze_safe():
     assert any(rows[:15]) and F.CYRILLIC_GLYPHS + F.CYRILLIC_BYTES == 0x82E09A20
     cell = rows[F.CYRILLIC_BYTES // 2:][:18]  # Ґ: the top pad, then the letter body
     assert cell[:2] != (0, 0) and cell[2] == F.squeeze_safe(0b0000_1111_1111_1000)
+    ze = F.CYRILLIC_CODES.index(0x8478) * 15  # з: the redrawn rows, not the stock ones
+    assert list(rows[ze:ze + 15]) == F.bits(F.REDRAWN[0x8478])
 
 
 def test_asset_matches_the_real_image():

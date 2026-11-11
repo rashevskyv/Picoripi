@@ -15,8 +15,8 @@ Text kinds and their bytes:
   ``FF 00`` ends a string, ``01 xx`` draws cell ``xx - 0x80`` of ``latin1.bin``. Menu words, enemy names,
   tactics names.
 - ``cstr``: a C string drawn through the 16x15 BIOS font: ASCII, Shift-JIS pairs, ``86 xx`` for cell ``xx``
-  of the game's 16x18 Latin-1 block at 0x82E04E78, ``@`` breaks a bestiary line. Relic, item and spell names
-  and descriptions, bestiary entries.
+  of the game's 16x18 Latin-1 block at 0x82E04E78, ``@`` breaks a bestiary line. Relic, item, equipment and
+  spell names and descriptions, bestiary entries, the System-menu help lines.
 - ``script``: a cutscene script (ASCII text, ``1A xx`` = ``latin1.bin`` cell ``xx - 0x80``, op codes), one
   text unit per dialogue box; the six-pointer language table of the scene picks the script by language.
 
@@ -69,6 +69,17 @@ ITEM_COUNT = 217
 # Spell definitions: {name, description} C strings, EN array (the JA copy is 0xE0 below, FR 0xE0 above).
 SPELL_DEFS = 0x82DFD718
 SPELL_COUNT = 8
+# Armor, helms, cloaks and accessories: a [language] -> definitions table (8 bytes a definition: menu name,
+# cstr description); the EN array runs up to the FR one.
+EQUIP_TABLE = 0x82E45E40
+EQUIP_COUNT = 90
+# The System menu help lines (cstr) per language, 8 slots each; slot 0 is the shared "?????".
+SYSTEM_HELP = 0x82E0B460
+SYSTEM_HELP_COUNT = 8
+# The name-entry and file-select prompts (menu font, English only): Select, Decide, Cancel, Input, "Not for-",
+# Yes, No, Confirm, Error, "matted" (the second line of "Not formatted").
+NAME_ENTRY_LABELS = 0x82D5C5D0
+NAME_ENTRY_LABELS_COUNT = 10
 SCRIPT_RANGE = (0x82C00000, 0x82E00000)
 LATIN1_BLOCK = bios_font.LATIN1_BLOCK  # 128 glyphs of 16x18, 36 bytes each (codes 0x8600..0x867F)
 
@@ -418,6 +429,30 @@ def _definition_blocks(image: Image) -> List[dict]:
             _pointer_block(image, "spell descriptions", "cstr", [SPELL_DEFS + 4 + 8 * i for i in range(SPELL_COUNT)])]
 
 
+def _equip_blocks(image: Image) -> List[dict]:
+    """The armor/helm/cloak/accessory definitions: EN names and descriptions, the other languages as context."""
+    arrays = image.pointer_array(EQUIP_TABLE, 6)
+    names = _pointer_block(image, "equip names", "menu", [arrays[0] + 8 * i for i in range(EQUIP_COUNT)])
+    descs = _pointer_block(image, "equip descriptions", "cstr", [arrays[0] + 4 + 8 * i for i in range(EQUIP_COUNT)])
+    for lang, index in (("ja", 1), ("it", 2), ("de", 3), ("es", 4), ("fr", 5)):
+        names[lang] = [decode_menu(image.menu_string(image.u32(arrays[index] + 8 * i))) for i in range(EQUIP_COUNT)]
+        descs[lang] = [decode_cstr(image.cstring(image.u32(arrays[index] + 4 + 8 * i))) for i in range(EQUIP_COUNT)]
+    return [names, descs]
+
+
+def _name_entry_block(image: Image) -> dict:
+    return _pointer_block(image, "name entry labels", "menu",
+                          [NAME_ENTRY_LABELS + 4 * i for i in range(NAME_ENTRY_LABELS_COUNT)])
+
+
+def _system_help_block(image: Image) -> dict:
+    block = _pointer_block(image, "system help", "cstr", [SYSTEM_HELP + 4 * i for i in range(1, SYSTEM_HELP_COUNT)])
+    for lang, index in (("fr", 1), ("es", 2), ("it", 3), ("de", 4)):
+        block[lang] = [decode_cstr(image.cstring(image.u32(SYSTEM_HELP + 32 * index + 4 * i)))
+                       for i in range(1, SYSTEM_HELP_COUNT)]
+    return block
+
+
 def _script_tables(image: Image) -> List[Tuple[int, Tuple[int, ...], int]]:
     """The six-pointer (EN JA IT DE ES FR) language tables of the cutscene scripts, with the EN script length:
     six image pointers, at least five distinct, whose EN target parses to an END with some English words."""
@@ -481,6 +516,8 @@ def unpack(image_path: str) -> dict:
         _pointer_block(image, "bestiary", "cstr", [BESTIARY + 4 * i for i in range(BESTIARY_COUNT)]),
         _pointer_block(image, "tactics", "menu", [TACTICS + 4 * i for i in range(TACTICS_COUNT)]),
         *_definition_blocks(image),
+        *_equip_blocks(image),
+        _system_help_block(image), _name_entry_block(image),
         *scripts,
     ]
     return {"format": FORMAT, "free": free_runs(image, scripts), "blocks": blocks}

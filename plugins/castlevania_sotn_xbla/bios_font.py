@@ -62,6 +62,14 @@ DRAWN = {
 }
 
 
+# Table glyphs redrawn in place of the stock rows (15 rows of 16): the stock з squeezes into a mirrored е.
+REDRAWN = {
+    0x8478: ["................", "................", "................", "................", "................",
+             ".....######.....", "....#......#....", "...........#....", ".......####.....", "...........#....",
+             "...........#....", "...#.......#....", "....#......#....", ".....######.....", "................"],
+}
+
+
 def squeeze(row: int) -> List[int]:
     """The port's 16 -> 12 px squeeze of one row: twelve levels 0..4."""
     bits = [row >> (15 - x) & 1 for x in range(16)]
@@ -105,12 +113,14 @@ def pack(rows: List[int]) -> bytes:
 
 def build_asset(image: bytes) -> bytes:
     """``CYRILLIC_BYTES`` of table glyphs, then the eight private cells (36 bytes each)."""
-    out = b"".join(pack(rows_of(image, code)) for code in CYRILLIC_CODES)
+    out = b"".join(pack(bits(REDRAWN[code]) if code in REDRAWN else rows_of(image, code)) for code in CYRILLIC_CODES)
     for ch in PRIVATE:
-        rows = ([0] * 3 + rows_of(image, FULLWIDTH[ch]) if ch in FULLWIDTH
-                else [int(r.replace("#", "1").replace(".", "0"), 2) for r in DRAWN[ch]])
-        out += pack(rows)
+        out += pack([0] * 3 + rows_of(image, FULLWIDTH[ch]) if ch in FULLWIDTH else bits(DRAWN[ch]))
     return out
+
+
+def bits(art: List[str]) -> List[int]:
+    return [int(r.replace("#", "1").replace(".", "0"), 2) for r in art]
 
 
 def asset() -> bytes:

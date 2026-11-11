@@ -140,6 +140,11 @@ def test_real_image_unpacks_every_table_byte_exact():
     by = {b["name"]: b for b in doc["blocks"]}
     assert by["relics"]["lines"][0] == "Soul of Bat" and by["item names"]["lines"][1] == "Monster vial 1"
     assert by["spell names"]["lines"][0] == "Dark Metamorphosis"
+    assert by["equip names"]["lines"][45] == "Dragon helm" and by["equip names"]["fr"][45] == "Heaume dragon"
+    assert by["equip descriptions"]["lines"][45] == "Frightens enemy， lowers DEF"
+    assert by["system help"]["lines"][0] == "Button set－up" and len(by["system help"]["de"]) == 7
+    assert by["name entry labels"]["lines"] == ["Select", "Decide", "Cancel", "Input", "Not for-", "Yes", "No",
+                                                "Confirm", "Error", "matted"]
     scripts = [b for b in doc["blocks"] if b["kind"] == "script"]
     assert len(scripts) == 27 and by["script 82D55DEC"]["lines"][0].endswith("in this world!{03 30}{06}")
     assert by["script 82D55DEC"]["ja"][0].endswith("お前の住む世界ではない。{03 3C}{06}")
