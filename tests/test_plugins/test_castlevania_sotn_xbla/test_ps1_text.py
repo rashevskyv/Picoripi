@@ -140,6 +140,8 @@ def test_real_image_unpacks_every_table_byte_exact():
     by = {b["name"]: b for b in doc["blocks"]}
     assert by["relics"]["lines"][0] == "Soul of Bat" and by["item names"]["lines"][1] == "Monster vial 1"
     assert by["spell names"]["lines"][0] == "Dark Metamorphosis"
+    assert by["menu words"]["lines"][1] == "STR"  # the status screens' own copies of the slot follow the word
+    assert {0x82E00034, 0x82E403CC} <= set(by["menu words"]["slots"][1])
     assert by["equip names"]["lines"][45] == "Dragon helm" and by["equip names"]["fr"][45] == "Heaume dragon"
     assert by["equip descriptions"]["lines"][45] == "Frightens enemy， lowers DEF"
     assert by["system help"]["lines"][0] == "Button set－up" and len(by["system help"]["de"]) == 7

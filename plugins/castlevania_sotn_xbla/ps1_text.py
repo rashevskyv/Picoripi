@@ -520,7 +520,34 @@ def unpack(image_path: str) -> dict:
         _system_help_block(image), _name_entry_block(image),
         *scripts,
     ]
-    return {"format": FORMAT, "free": free_runs(image, scripts), "blocks": blocks}
+    free = free_runs(image, scripts)
+    _pointer_copies(image, blocks, free)
+    return {"format": FORMAT, "free": free, "blocks": blocks}
+
+
+# The data segment: every pointer table the game keeps lies above it (the lowest is a script table at 0x82CD15B8).
+DATA_SEGMENT = 0x82C00000
+
+
+def _pointer_copies(image: Image, blocks: List[dict], free: List[List[int]]) -> None:
+    """The status, equip, familiar and System screens keep their own pointer tables of the menu-word strings
+    (0x82E00030, 0x82E403C8, 0x82E4045C, ...): every data-segment u32 that holds the address of a non-empty
+    string of a block, and is no slot yet, becomes a slot of that string's first unit so the pool pointer patch
+    moves the copy too. Words inside the free runs (dead script bodies the build writes over) are skipped."""
+    claimed = {slot for b in blocks for slots in b["slots"] for slot in slots}
+    dead = [range(a, end) for a, end in free]
+    first: dict = {}
+    for b in blocks:
+        if b["kind"] != "script":
+            for line, slots in zip(b["lines"], b["slots"]):
+                if line:
+                    first.setdefault(image.u32(slots[0]), slots)
+    start = DATA_SEGMENT - BASE
+    for i, (v,) in enumerate(struct.iter_unpack(">I", image.data[start:len(image.data) & ~3])):
+        slots = first.get(v)
+        address = BASE + start + 4 * i
+        if slots is not None and address not in claimed and not any(address in r for r in dead):
+            slots.append(address)
 
 
 # --- the Cyrillic 8x8 cells (latin1.bin) -------------------------------------------------------------------
