@@ -745,7 +745,13 @@ This page holds the technical notes of each game plugin: which folder is the **S
   Textures). A redrawn piece of a screen reuses an equal 8x8 cell, redraws a cell only that place uses, or
   takes a free cell; the build packs the cells into `TITLE.MAP` again and moves the game's chunk table. A
   longer string moves its neighbours and their pointers; a speaker name keeps its letter count. Keep the
-  first cell of a dialogue picture empty: the game fills the dialogue box with it.
+  first cell of a dialogue picture empty: the game fills the dialogue box with it. **Ukrainian:** the 33+33
+  letters, « » — ’ … are glyphs 0x80.. in both fonts (one byte per letter); `python -m
+  plugins.castlevania_sotn_saturn.fonts_uk <source\fonts> <translation\fonts> [sheet.png]` draws them
+  (`fonts_uk.py`, editable ASCII art, look-alikes copied from the stock cells) into
+  `translation\fonts\SYSTEM_8x8.BIN` (kana cells) and `MENU_12x12_UA.BIN`; the build puts the 12x12 cells
+  and a small glyph-lookup stub into a free area of `0.BIN`/`1.BIN`, and pool strings that outgrow their
+  group move to the same area instead of failing the build. Full-width punctuation and digits save as ASCII.
 - `pokemon_nx` — Pokémon Sword/Shield (with both DLC) and Pokémon Legends: Arceus (Switch). **Source:** the
   workspace's `source` (`1_unpack.bat`: base + newest update): `bin\message\English\common` and `script`
   `*.dat` (one block per file; the `.tbl` next to it names each line), `bin\font` (`.BFOTF`, `bmp\*.bffnt`)

@@ -53,7 +53,36 @@ def test_both_encodings_become_text_and_tags_and_back():
     raw = bytes(b - 0x20 for b in b"Richter") + b"\x0a\x00\x70"
     assert codec.decode("c", raw) == "Richter\n [x70]"
     assert codec.encode("c", "Richter\n [x70]") == (raw, [])
-    assert codec.encode("a", "Їжak") == (b"??ak", ["Ї", "ж"])
+    assert codec.encode("a", "Їжék") == (b"\xac\xc9?k", ["é"])
+
+
+def test_ukrainian_letters_are_one_glyph_each_in_both_encodings():
+    text = codec.UA_CELLS + " Back dash"
+    for kind in "acn":
+        raw, unknown = codec.encode(kind, text)
+        assert unknown == [] and len(raw) == len(text) and codec.decode(kind, raw) == text
+    assert codec.encode("c", "Ґрам")[0] == b"\x84\xb5\xa1\xb1"       # glyph 0x80 + cell, minus 0x20
+    assert codec.encode("a", "Ґрам")[0] == b"\xa4\xd5\xc1\xd1"
+    assert codec.encode("c", "１７９２，（５）¨")[0] == codec.encode("c", '1792,(5)"')[0]   # fullwidth folds
+
+
+def test_the_ukrainian_fonts_match_the_stock_cells(tmp_path):
+    from plugins.castlevania_sotn_saturn import fonts_uk
+    stock12 = b"".join(bytes([0x80 + i] * 18) for i in range(96))        # cell i = 18 bytes of 0x80+i
+    stock8 = b"".join(bytes([i] * 32) for i in range(224))
+    cells = fonts_uk.menu_cells_uk(stock12)
+    assert len(cells) == len(codec.UA_CELLS) * 18
+    assert cells[0:18] == stock12[(ord("A") - 0x20) * 18:][:18]        # А is a copy of A
+    assert cells[1 * 18:2 * 18] != bytes(18)                             # Б is drawn
+    for ch, (top, rows) in fonts_uk.DRAWN12.items():
+        assert top + len(rows) <= 12 and all(len(r) <= 12 for r in rows), ch
+    font = fonts_uk.game_font_uk(stock8)
+    assert len(font) == len(stock8) and font[:0x80 * 32] == stock8[:0x80 * 32]
+    assert font[0x80 * 32:0x81 * 32] == stock8[(ord("A") - 0x20) * 32:][:32]
+    values = fonts_uk.cell8_values(font, 0x81)                           # Б: ink with a drop shadow
+    assert values[0][1:7] == [15] * 6 and values[1][7] == 1 and values[7][7] == 0
+    fonts_uk.sheet(stock12, stock8, tmp_path / "sheet.png")
+    assert Image.open(tmp_path / "sheet.png").size[0] == 3 * (16 * 13 + 1)
 
 
 def test_an_untouched_string_keeps_its_bytes_and_an_edit_is_encoded():
@@ -83,6 +112,32 @@ def test_every_string_bank_loads_and_saves_unchanged():
         total += sum(len(b) for b in blocks)
         assert rules.save_data_to_json_obj(blocks, names) == bank, path.name
     assert total >= 1100
+
+
+@needs_data
+def test_the_build_puts_the_ukrainian_cells_and_spilled_strings_into_the_gap():
+    zt = _zt()
+    with zt.Disc(WS / "ISO" / "Dracula_X_Ultimate_v1.1.bin") as disc:
+        entries = disc.entries()
+        game = disc.read(entries["GAME.PRG"].lba, entries["GAME.PRG"].size)
+        stage = disc.read(entries["0.BIN"].lba, entries["0.BIN"].size)
+    pool = [s for s in zt.extract("GAME.PRG", game) if s["pool"] is not None and s["e"] == "c"]
+    victim = pool[-1]
+    long_name = codec.encode("c", "Х" * (victim["slot"] + 8))[0]
+    with pytest.raises(zt.Fail):
+        zt.apply_text("GAME.PRG", game, {victim["o"]: long_name})
+    spill = bytearray()
+    patched = zt.apply_text("GAME.PRG", game, {victim["o"]: long_name}, zt.SPILL_RAM, spill)
+    assert spill == long_name + b"\xff"
+    import struct
+    assert struct.unpack_from(">I", patched, victim["ptrs"][0])[0] == zt.SPILL_RAM
+    cells = bytes(range(18)) * len(codec.UA_CELLS)
+    out = zt.put_gap(stage, "0.BIN", cells, bytes(spill))
+    assert out[zt.STUB_AT:zt.STUB_AT + 4] == b"\xd1\x08\x60\x12" and out[zt.TABLE_AT:zt.TABLE_AT + 18] == bytes(range(18))
+    assert out[zt.SPILL_AT:zt.SPILL_AT + len(spill)] == spill
+    assert out[zt.GLYPH_TAIL:zt.GLYPH_TAIL + 4] == b"\xd1\x01\x41\x2b" and len(out) == len(stage)
+    with pytest.raises(zt.Fail):
+        zt.put_gap(out, "0.BIN", cells, b"")                               # the gap is no longer free
 
 
 @needs_data
