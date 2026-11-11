@@ -40,10 +40,12 @@ def test_asset_holds_the_cyrillic_table_and_the_private_cells_at_12_columns():
         assert all(F.widen(F.shown(r)) == r for r in rows)  # a stored row shows a 12-column design exactly
     assert any(glyphs[0][1]) and F.CYRILLIC_GLYPHS + F.CYRILLIC_BYTES == 0x82E09A20
     by_name = dict(glyphs)
-    assert [F.shown(r) for r in by_name["М"]] == F.bits(F.DESIGN[0x844D])
-    assert [F.shown(r) for r in by_name["з"]] == F.bits(F.DESIGN[0x8478])
-    cell = by_name["Ґ"]  # the top pad, then the letter body
-    assert cell[:2] != (0, 0) and F.shown(cell[2]) == F.narrow(0b0000_1111_1111_1000)
+    for ch, art in F.DESIGN.items():  # every Ukrainian letter is its 12 x 15 design, a private cell under a 3-row pad
+        assert len(art) == 15 and all(len(r) == 12 and set(r) <= {"#", "."} for r in art), ch
+        assert [F.shown(r) for r in by_name[ch]] == [0] * (3 * (ch in F.PRIVATE)) + F.bits(art), ch
+        cols = [x for r in art for x, c in enumerate(r) if c == "#"]
+        assert min(cols) % 2 == 0, ch  # the description routine cuts the left part in steps of two columns
+    assert set(F.DESIGN) == set(F.PRIVATE) | set(F.CYRILLIC_NAMES) - set("ЁЪЫЭёъыэ")
 
 
 def test_asset_matches_the_real_image():

@@ -24,6 +24,21 @@ def test_menu_cells_round_trip_and_ukrainian_letters_take_latin1_cells():
     assert P.encode_menu("É{FF 00}") == b"\x01\xc9\xff\x00"
 
 
+def test_speaker_names_are_one_sheet_cell_a_letter_with_latin_twins():
+    # The bytes the port saw correct in game (the name drawer: cell = byte, no 01 xx escape, FF 00 ends).
+    assert P.encode_sel("Ріхтер") + b"\xff\x00" == bytes.fromhex("304958974550FF00")
+    assert P.encode_sel("Дракула") + b"\xff\x00" == bytes.fromhex("6550418F599041FF00")
+    assert P.decode_sel(bytes.fromhex("6550418F599041")) == "Дpaкyлa"  # a twin reads back as its Latin cell
+    doc = {"format": P.FORMAT, "blocks": [{"name": "speaker names", "kind": "sel", "lines": ["Ріхтер", "Дракула"],
+                                           "slots": [[0x82D56F38, 0x82CD353C], [0x82D56F3C]]}]}
+    data = P.build_patch(doc)
+    assert data[16:36] == bytes.fromhex("304958974550FF00") + bytes.fromhex("6550418F599041FF00") + bytes(3)
+    assert struct.unpack_from(">I7I", data, 36)[1:] == (0x82D56F38, 0, 0x82CD353C, 0, 0x82D56F3C, 8, 3 + len(P.STATUS_RAW))
+    with pytest.raises(ValueError):
+        P.encode_sel("Ёж")
+    assert len(P.SPEAKER_SLOTS) == len(set(P.SPEAKER_SLOTS)) == 13
+
+
 def test_cstr_uses_shift_jis_cyrillic_and_private_cells_for_the_ukrainian_only_letters():
     raw = b"Displays enemy\x81fs name"
     assert P.decode_cstr(raw) == "Displays enemy’s name"
@@ -74,7 +89,7 @@ def test_build_patch_lays_out_pool_pointers_and_raw_writes():
     assert ptrs == [(0x82E04730, 0), (0x82E04734, 0)]
     at += 4 + 8 * n
     m = struct.unpack_from(">I", data, at)[0]
-    assert m == 2  # the BIOS font's Cyrillic glyphs, then the private Latin-1 block cells
+    assert m == 3 + len(P.STATUS_RAW)  # the BIOS font's Cyrillic glyphs, the private Latin-1 cells, ATT/DEF, Delete
     glyphs = bios_font.asset()
     address, length = struct.unpack_from(">II", data, at + 4)
     assert (address, length) == (bios_font.CYRILLIC_GLYPHS, bios_font.CYRILLIC_BYTES)
@@ -83,6 +98,12 @@ def test_build_patch_lays_out_pool_pointers_and_raw_writes():
     address, length = struct.unpack_from(">II", data, at)
     assert (address, length) == (P.LATIN1_BLOCK, 36 * len(P.CSTR_PRIVATE))
     assert data[at + 8:at + 8 + length] == glyphs[bios_font.CYRILLIC_BYTES:]
+    at += 8 + length
+    for address, raw in P.STATUS_RAW:  # the status/Equip menu's letter list and ATT/DEF cell indexes, padded to 4
+        assert struct.unpack_from(">II", data, at) == (address, len(raw)) and data[at + 8:at + 8 + len(raw)] == raw
+        at += 8 + (len(raw) + 3) // 4 * 4
+    assert data[at:] == struct.pack(">II", 0x82211D44, 8) + bytes.fromhex("23974550978BFF00")  # «Стерти» over Delete
+    assert [a for a, _ in P.STATUS_RAW] == [0x821FF4DC, 0x821FF4D4, 0x821FF4CC]
 
 
 def test_build_patch_places_scripts_in_the_smallest_free_run_of_their_own_scene():
@@ -95,7 +116,7 @@ def test_build_patch_places_scripts_in_the_smallest_free_run_of_their_own_scene(
          "slots": [[], []]}]}
     data = P.build_patch(doc)
     assert struct.unpack_from(">II", data, 8) == (1, 0) and struct.unpack_from(">I", data, 16) == (0,)
-    assert struct.unpack_from(">I", data, 20) == (2 + 2,)
+    assert struct.unpack_from(">I", data, 20) == (2 + 3 + len(P.STATUS_RAW),)
     assert data[24:36] == struct.pack(">II", 0x82D55E18, 4) + b"Hi\x06\x00"
     assert data[36:48] == struct.pack(">II", 0x82D55DEC, 4) + struct.pack(">I", 0x82D55E18)
     with pytest.raises(ValueError):  # the other scene's run never takes this scene's body
@@ -147,8 +168,12 @@ def test_real_image_unpacks_every_table_byte_exact():
     assert by["system help"]["lines"][0] == "Button set－up" and len(by["system help"]["de"]) == 7
     assert by["name entry labels"]["lines"] == ["Select", "Decide", "Cancel", "Input", "Not for-", "Yes", "No",
                                                 "Confirm", "Error", "matted"]
-    assert by["speaker names"]["lines"] == ["Richter", "Dracula", "Richter"]
-    assert len(by["speaker names"]["slots"][0]) == 4 and 0x82D5C9B4 in by["speaker names"]["slots"][0]
+    names = by["speaker names"]
+    assert names["kind"] == "sel" and names["lines"] == [
+        "Richter", "Dracula", "Richter", "Alucard", "Maria", "Shaft", "Death", "Lisa", "Succubus",
+        "Master Librarian", "Ferryman", "Alucard", "Maria"]
+    assert len(names["slots"][0]) == 4 and 0x82D5C9B4 in names["slots"][0]
+    assert [len(s) for s in names["slots"]] == [4, 2, 1, 14, 6, 2, 2, 1, 1, 1, 1, 1, 1]  # the 16 tables + file select
     assert by["status labels"]["lines"] == ["ATT", "DEF"] and 0x82D3DE80 in by["status labels"]["slots"][0]
     scripts = [b for b in doc["blocks"] if b["kind"] == "script"]
     assert len(scripts) == 27 and by["script 82D55DEC"]["lines"][0].endswith("in this world!{03 30}{06}")

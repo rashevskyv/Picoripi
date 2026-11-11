@@ -1,9 +1,10 @@
-"""Castlevania: Symphony of the Night (XBLA): the file select art records (ps1vram_uk.bin)."""
+"""Castlevania: Symphony of the Night (XBLA): the file select and HUD art records (ps1vram_uk.bin, hud_plates)."""
 import os
 import struct
 
 import pytest
 
+from plugins.castlevania_sotn_xbla import hud_plates as P
 from plugins.castlevania_sotn_xbla import ps1_text
 from plugins.castlevania_sotn_xbla import ps1_vram as V
 
@@ -29,10 +30,15 @@ def test_build_hashes_the_stock_and_carries_only_new_pixels():
     recs = V.parse(data)
     assert [(x, y, w, h) for x, y, w, h, *_ in recs] == [
         (768, 128, 32, 32), (768, 160, 32, 32), (768, 192, 32, 32), (768, 224, 32, 32), (800, 144, 32, 32),
-        (896, 48, 32, 40), (896, 304, 32, 40)]
+        (896, 48, 32, 40), (896, 304, 32, 40), (832, 256, 32, 32),
+        (976, 300, 16, 16), (720, 300, 16, 16), (976, 324, 16, 16), (720, 324, 16, 16), (68, 257, 24, 30)]
     for x, y, w, h, first, whole, body in recs:
         stock = V.stock_rows(vram, x, y, w, h)
-        assert first == V.fnv(stock[0]) and whole == V.fnv(b"".join(stock)) and len(body) == w * h * 2
+        if (x, y) == (V.GOTHIC_X, V.GOTHIC_Y):
+            assert first == whole == 0  # the port writes the gothic page from its word hook, not by VRAM look
+        else:
+            assert first == V.fnv(stock[0]) and whole == V.fnv(b"".join(stock))
+        assert len(body) == w * h * 2
     sheet = V.texels([recs[5][6][i:i + 64] for i in range(0, len(recs[5][6]), 64)])
     cell = ps1_text.SEL_CODE["А"] - 0x60  # a look-alike: not drawn, the text takes the Latin cell
     assert sheet[0][cell * 8:cell * 8 + 8] == [0] * 8 and ps1_text.encode_sel("А") == bytes([ps1_text.CELL_OF["A"]])
@@ -53,3 +59,71 @@ def test_quantize_makes_a_palette_label_with_an_outline():
 def test_labels_in_the_plugin_are_ready_to_pack():
     for name in V.LABELS:
         assert len(V.label_nibbles(os.path.join(V.LABELS_DIR, f"{name}.png"))) == V.LABEL_H
+
+
+def test_gothic_sheet_fits_each_letter_in_a_ringed_cell():
+    im = Image.new("L", (256, 64))
+    im.paste(255, (10, 10, 50, 60))   # a 40 x 50 bar: one letter
+    im.paste(140, (80, 30, 120, 60))  # a grey block: a second letter
+    sheet = V.gothic_sheet(im, "БГ")
+    assert sheet.mode == "P" and sheet.size == (128, 32)
+    cells = [[sheet.getpixel((x, y)) for x in range(128)] for y in range(32)]
+    assert cells[13][4:12] == [5] * 8 and cells[0][3] == V.GOTHIC_RING and cells[14][7] == V.GOTHIC_RING
+    assert cells[0][0] == 0 and cells[13][16 + 4] == 4 and cells[13][2] == V.GOTHIC_RING
+    with pytest.raises(ValueError):
+        V.gothic_sheet(im, "БГД")
+    marked = V.gothic_sheet(im, "ИЙ")  # Й = the И body under the hand-drawn breve
+    assert marked.getpixel((16 + 5, 1)) == 5 and marked.getpixel((16 + 7, 2)) == 5  # the breve on rows 1-2
+    assert marked.getpixel((16 + 7, 3)) == V.GOTHIC_RING and marked.getpixel((16 + 7, 4)) == 5  # the body from row 4
+
+
+def hud_stock_plate():
+    """A blue plate in a black frame (rows 0/15, columns 1/62, as stock) with a text texel the Ukrainian lines
+    clear to blue and never re-ink, and the x of "x 00"."""
+    rows = [[0] + [8] * 62 + [0]] + [[0, 8] + [P.BG] * 60 + [8, 0] for _ in range(14)] + [[0] + [8] * 62 + [0]]
+    rows[8][36] = rows[10][39] = P.INK
+    return rows
+
+
+def test_hud_plates_keep_the_frame_and_the_counter_and_fit_the_text():
+    for y, keep in ((P.RICHTER_Y, {(10, 39)}), (P.PAUSE_Y, set())):
+        stock = hud_stock_plate()
+        out = P.plate(stock, y)
+        assert [r[:2] + r[62:] for r in out] == [r[:2] + r[62:] for r in stock] and out[0] == stock[0] and out[15] == stock[15]
+        assert out[8][36] == P.BG == 9 and all(v in (P.BG, P.INK) for r in out[1:15] for v in r[2:62])
+        assert {(r, c) for r, c in ((8, 36), (10, 39)) if out[r][c] == P.INK} == keep
+        ink = {(r, c) for r in range(P.H) for c in range(P.W) if out[r][c] == P.INK and 0 < r < 15}
+        assert ink and all(2 <= c <= 61 for _, c in ink)
+        for font, text, x, top in P.LINES[y]:
+            h = len(next(iter(font.values())))
+            assert {r for r, _ in ink if top <= r < top + h} == set(range(top, top + h))
+
+
+def test_hud_fonts_are_rectangular_and_a_line_too_wide_is_refused(monkeypatch):
+    for font in (P.FONT6, P.FONT4):
+        h = len(next(iter(font.values())))
+        for ch, rows in font.items():
+            assert len(rows) == h and len({len(r) for r in rows}) == 1 and set("".join(rows)) <= {"#", "."}, ch
+    assert P.width(P.FONT4, "AT") == 7 and P.width(P.FONT4, "A T") == 8
+    monkeypatch.setitem(P.LINES, P.PAUSE_Y, [(P.FONT4, "НАТИСНИ START START", 6, 9)])
+    with pytest.raises(ValueError):
+        P.plate(hud_stock_plate(), P.PAUSE_Y)
+
+
+def test_gothic_page_is_one_constant():
+    assert (V.GOTHIC_X, V.GOTHIC_Y) == (832, 256) and V.GOTHIC_PAGE == 29
+    rows = V.label_nibbles(os.path.join(V.LABELS_DIR, "gothic.png"))
+    assert {n for row in rows for n in row} <= set(V.GOTHIC_LEVELS)
+    assert all(rows[y][x] < V.GOTHIC_INK for y in range(32) for x in range(128) if y % 16 in (0, 15) or x % 16 in (0, 15))
+    for k in range(len(V.GOTHIC_DRAWN)):  # every drawn cell holds ink
+        assert any(rows[(k // 8) * 16 + y][(k % 8) * 16 + x] == 5 for y in range(16) for x in range(16))
+
+
+def test_banner_label_is_a_ramp_inside_the_stock_rectangle():
+    x, y, w, h = V.BANNER
+    assert [t for t, _ in V.BANNER_LINES] == ["Останній етап :", '"Кровні узи"']  # owner wording
+    assert (x // 64 + y // 256 * 16, x * 4 - 64 * 4, y - 256) == (17, 16, 1)  # texture page 17, u 16.., v 1..
+    rows = V.label_nibbles(os.path.join(V.LABELS_DIR, "bloodlines.png"), w, h)
+    assert {n for row in rows for n in row} == set(range(16))
+    assert not any(row[0] or row[1] or row[-2] or row[-1] for row in rows)
+    assert any(rows[1]) and any(rows[-1]) and not any(rows[0])  # two lines: the first from row 1, the last on the bottom

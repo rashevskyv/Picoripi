@@ -17,10 +17,25 @@ def test_cells_count_half_width_cells():
     assert C.cells(b"ab") == 2 and C.cells(b"\x84\x40") == 1.5 and C.cells(C.QUOTE) == 1.5
 
 
+def test_gothic_table_and_words():
+    data = C.build()
+    parsed = C.parse(data)
+    table = parsed[C.GOTHIC_TABLE]
+    assert len(table) == 4 * (len(C.GOTHIC_SAME) + len(C.GOTHIC_DRAWN_LETTERS)) and 0 not in table[::4]
+    assert table[:4] == bytes([0xC0, 128, 176, 12])  # А = stock a
+    assert table[4 * len(C.GOTHIC_SAME):][:4] == bytes([0xC1, 0, 0, 29])  # Б = the first drawn cell
+    assert data[data.index(table) + len(table)] == 0
+    for address, text in C.GOTHIC_WORDS.items():
+        assert parsed[address] == text.encode("cp1251") and all(c in C.GOTHIC_SAME or c in C.GOTHIC_DRAWN_LETTERS or c == " " for c in text)
+    with pytest.raises(ValueError):
+        C.build(gothic={0x82211D2C: "ҐРА"})
+    assert C.parse(C.build(gothic={})).keys() == C.WORDS.keys()
+
+
 def test_build_writes_every_word_once_in_the_ports_format():
     data = C.build()
     parsed = C.parse(data)
-    assert len(parsed) == len(C.WORDS) == 44 and data[:8] == C.MAGIC
+    assert len(parsed) == len(C.WORDS) + 1 + len(C.GOTHIC_WORDS) == 53 and data[:8] == C.MAGIC
     for address, text in C.WORDS.items():
         body = parsed[address]
         assert body == C.encode(text) and 0 not in body and C.cells(body) <= C.LINE_CELLS

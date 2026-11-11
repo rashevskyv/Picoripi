@@ -1,4 +1,5 @@
-"""``ps1vram_uk.bin``: the Ukrainian art of the file select screen, written over the PS1 VRAM by the recomp.
+"""``ps1vram_uk.bin``: the Ukrainian art of the file select screen and the HUD plates, written over the PS1 VRAM
+by the recomp.
 
 The PS1 side keeps its textures in a 1024 x 512 VRAM of 16-bit halfwords; a 4-bit texture packs four texels in a
 halfword, the left texel in the low nibble. The file lists rectangles of it (little-endian: ``SOTNPS1V``, u32 version
@@ -14,12 +15,19 @@ Records built here:
 - the Ukrainian 8 x 8 cells of the screen's own font sheet (VRAM 896,0: 16 x 16 cells; a second copy at y 256).
   Its cells 0x60..0xDF are the kana rows, which no English text of the screen uses; ``ps1_text.SEL_CODE`` writes the
   hint lines with these codes, and the cells are drawn here in the stock 8 x 8 style (``ps1_text.DRAWN``; Latin
-  look-alikes are written with the sheet's own Latin cell, so the file carries no stock pixel).
+  look-alikes are written with the sheet's own Latin cell, so the file carries no stock pixel);
+- the gothic letter cells (``GOTHIC_PAGE``, both hashes 0: the port writes them from its gothic word hook);
+- the two HUD plates in both their VRAM copies (``hud_plates``), hashed against a gameplay dump;
+- the prologue banner ``Final Stage : "Bloodlines"`` (``BANNER``: texture page 17, a 16-level anti-aliased
+  ramp) as «Останній етап : "Кровні узи"», rendered by ``banner`` from the italic chancery face the stock
+  banner is set in (Monotype Corsiva) and hashed against the gameplay dump.
 
-The stock VRAM dump is a build input only (the Linux test host writes it with ``SOTN_DUMP_VRAM``)::
+The stock VRAM dumps are build inputs only (the Linux test host writes them with ``SOTN_DUMP_VRAM``)::
 
-    python -m plugins.castlevania_sotn_xbla.ps1_vram build <vram dump> <ps1vram_uk.bin> [preview dir]
+    python -m plugins.castlevania_sotn_xbla.ps1_vram build <file select dump> <gameplay dump> <ps1vram_uk.bin> [preview dir]
     python -m plugins.castlevania_sotn_xbla.ps1_vram quantize <generated.png> <labels/name.png>
+    python -m plugins.castlevania_sotn_xbla.ps1_vram gothic <generated sheet.png> <labels/gothic.png>
+    python -m plugins.castlevania_sotn_xbla.ps1_vram banner <MTCORSVA.TTF> <labels/bloodlines.png>
 """
 from __future__ import annotations
 
@@ -28,7 +36,7 @@ import struct
 import sys
 from typing import Dict, List, Tuple
 
-from plugins.castlevania_sotn_xbla import ps1_text
+from plugins.castlevania_sotn_xbla import hud_plates, ps1_text
 
 MAGIC = b"SOTNPS1V"
 VRAM_W, VRAM_H = 1024, 512
@@ -40,9 +48,22 @@ PALETTE = [(0, 0, 0), (24, 24, 24), (88, 88, 88), (168, 168, 168), (248, 248, 24
            (32, 48, 112), (96, 112, 176), (112, 56, 0), (160, 120, 0), (248, 208, 24), (248, 248, 128),
            (80, 0, 0), (128, 0, 0), (176, 0, 0)]
 OUTLINE, INK_MAX = 1, 12
+# The gothic words of the screen (select your destiny, new game, used, no data, no card) are 16 x 16 cells of
+# texture page 12 (A..Z at u 128, v 176, 8 a row; nibbles 5 fill, 4 light edge, 3 dark edge, 2 a ring round the
+# ink). The Ukrainian letters with no Latin look-alike are drawn in ``labels/gothic.png`` (128 x 32, index =
+# nibble, 8 cells a row in GOTHIC_DRAWN order) and written over the empty page GOTHIC_PAGE; the port's letter
+# table (``ps1_code.gothic_table``) points at them. One constant: the port still confirms the page in play.
+GOTHIC_PAGE = 29  # VRAM 832,256
+GOTHIC_X, GOTHIC_Y = (GOTHIC_PAGE & 15) * 64, (GOTHIC_PAGE >> 4) * 256
+GOTHIC_DRAWN = "БГДЖЗИЙЛПЬЮЯ"
+GOTHIC_LEVELS, GOTHIC_RING, GOTHIC_INK = (0, 2, 3, 4, 5), 2, 3  # a nibble >= GOTHIC_INK is ink
+CELL, GEN_INK = 16, 100  # a generated pixel below GEN_INK (the dark outline) is background
 SHEET_X, SHEET_COPIES = 896, (0, 256)
 SEL_FIRST_ROW, SEL_ROWS = 6, 5  # cell rows 6..10 of the sheet: codes 0x60..0xAF (71 Ukrainian cells)
 SHEET_INK = 6
+# The prologue banner: halfword x, row y, halfwords wide, rows (texture page 17 = VRAM 64,256; u 16..111, v 1..30).
+BANNER = (68, 257, 24, 30)
+BANNER_LINES = (("Останній етап :", 14), ('"Кровні узи"', 17))  # text, point size: both fill the stock width
 LABELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "labels")
 # The 8-row cells of the marked letters (the 11-row latin1 cells keep the marks above the body).
 SEL_DRAWN = {
@@ -81,14 +102,6 @@ def pack(nibbles: List[List[int]]) -> bytes:
     return bytes(out)
 
 
-def record(vram: bytes, x: int, y: int, w: int, h: int, nibbles: List[List[int]]) -> bytes:
-    stock = stock_rows(vram, x, y, w, h)
-    body = pack(nibbles)
-    if len(body) != w * h * 2:
-        raise ValueError(f"record {x},{y}: {len(body)} bytes for {w}x{h} halfwords")
-    return struct.pack("<HHHHII", x, y, w, h, fnv(stock[0]), fnv(b"".join(stock))) + body
-
-
 def quantize(image):
     """A generated label (any size, black outside the art) as the 128 x 32 palette-indexed picture: every texel
     takes the nearest CLUT colour, a one-texel dark outline rings the art, the rest is transparent (index 0)."""
@@ -111,13 +124,121 @@ def quantize(image):
     return out
 
 
-def label_nibbles(path: str) -> List[List[int]]:
+def label_nibbles(path: str, w: int = LABEL_W, h: int = LABEL_H) -> List[List[int]]:
     from PIL import Image
 
     with Image.open(path) as im:
-        if im.mode != "P" or im.size != (LABEL_W * 4, LABEL_H):
-            raise ValueError(f"{path}: not a {LABEL_W * 4}x{LABEL_H} palette-indexed label")
-        return [[im.getpixel((x, y)) for x in range(LABEL_W * 4)] for y in range(LABEL_H)]
+        if im.mode != "P" or im.size != (w * 4, h):
+            raise ValueError(f"{path}: not a {w * 4}x{h} palette-indexed label")
+        return [[im.getpixel((x, y)) for x in range(w * 4)] for y in range(h)]
+
+
+def banner(font_path: str, lines=BANNER_LINES, scale: int = 8):
+    """The banner as a palette image (index = nibble = brightness): each line drawn at ``scale`` times its size
+    with a thin stroke, box-filtered down, centred; the first line at the top row + 1, the last on the bottom."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    w, h = BANNER[2] * 4, BANNER[3]
+    grey = Image.new("L", (w, h))
+    for k, (text, size) in enumerate(lines):
+        big = Image.new("L", (w * scale * 2, h * scale))
+        ImageDraw.Draw(big).text((scale * 10, scale * 2), text, font=ImageFont.truetype(font_path, size * scale),
+                                 fill=255, stroke_width=scale * 3 // 10, stroke_fill=255)
+        ink = big.crop(big.getbbox())
+        lw, lh = -(-ink.width // scale), -(-ink.height // scale)
+        if lw > w - 4:
+            raise ValueError(f"banner: {text!r} is {lw} texels wide, the rectangle holds {w - 4}")
+        cell = Image.new("L", (lw * scale, lh * scale))
+        cell.paste(ink, (0, 0))
+        grey.paste(cell.resize((lw, lh), Image.BOX), ((w - lw) // 2, h - lh if k else 1))
+    out = Image.new("P", (w, h))
+    out.putpalette([v for n in range(16) for v in (n * 17,) * 3])
+    out.putdata([(v * 15 + 127) // 255 for v in grey.tobytes()])
+    return out
+
+
+def _runs(flags: List[bool], gap: int, least: int) -> List[Tuple[int, int]]:
+    """[start, end) of every run of True; runs closer than ``gap`` merge (a breve over its letter), runs shorter
+    than ``least`` are specks."""
+    raw, start = [], None
+    for i, f in enumerate(flags + [False]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            raw.append((start, i))
+            start = None
+    runs: List[Tuple[int, int]] = []
+    for a, b in raw:
+        if b - a < least:
+            continue
+        if runs and a - runs[-1][1] < gap:
+            runs[-1] = (runs[-1][0], b)
+        else:
+            runs.append((a, b))
+    return runs
+
+
+# A letter drawn as another letter's generated body under a hand-drawn mark (a breve squeezed by the generator
+# into 13 rows comes out as a smudge): letter -> (body letter, mark rows at the cell's top).
+MARKS = {"Й": ("И", ["#....#", ".####."])}
+
+
+def gothic_cell(grey, box: Tuple[int, int, int, int], mark: List[str] = ()) -> List[List[int]]:
+    """One generated letter (``box`` of a greyscale image) as a 16 x 16 cell at the stock levels: the ink fits
+    rows 1..13 (under ``mark``, when given) and columns 1..14, stands on row 13, takes 5 / 4 / 3 by brightness,
+    and a ring of 2 goes round it."""
+    from PIL import Image
+
+    letter = grey.crop(box).point(lambda v: v if v >= GEN_INK else 0)  # the generator's dark outline is no ink
+    height = 13 - (len(mark) + 1 if mark else 0)
+    scale = min(14 / letter.width, height / letter.height)
+    letter = letter.resize((max(1, round(letter.width * scale)), max(1, round(letter.height * scale))), Image.LANCZOS)
+    cell = [[0] * CELL for _ in range(CELL)]
+    x0, y0 = 1 + (14 - letter.width) // 2, 14 - letter.height
+    for y in range(letter.height):
+        for x in range(letter.width):
+            v = letter.getpixel((x, y))
+            cell[y0 + y][x0 + x] = 5 if v >= 200 else 4 if v >= 120 else 3 if v >= 48 else 0
+    for y, row in enumerate(mark):
+        for x, p in enumerate(row):
+            if p == "#":
+                cell[1 + y][1 + (14 - len(row)) // 2 + x] = 5
+    for y in range(CELL):
+        for x in range(CELL):
+            if cell[y][x] == 0 and any(0 <= y + dy < CELL and 0 <= x + dx < CELL and cell[y + dy][x + dx] >= GOTHIC_INK
+                                       for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                cell[y][x] = GOTHIC_RING
+    return cell
+
+
+def gothic_sheet(image, letters: str = GOTHIC_DRAWN):
+    """A generated letter sheet (the letters on black, in reading order, none touching) as the 128 x 32
+    palette-indexed page of ``len(letters)`` cells, 8 a row; raises when the sheet holds another count. A
+    ``MARKS`` letter takes its body letter's generated shape under the hand-drawn mark."""
+    from PIL import Image
+
+    grey = image.convert("L")
+    w, h = grey.size
+    ink = [[grey.getpixel((x, y)) >= GEN_INK for x in range(w)] for y in range(h)]
+    boxes = []
+    for top, bottom in _runs([any(row) for row in ink], h // 12, h // 8):
+        for left, right in _runs([any(ink[y][x] for y in range(top, bottom)) for x in range(w)], w // 80, w // 60):
+            rows = [y for y in range(top, bottom) if any(ink[y][left:right])]
+            boxes.append((left, rows[0], right, rows[-1] + 1))
+    if len(boxes) != len(letters):
+        raise ValueError(f"gothic sheet: {len(boxes)} letters found, {len(letters)} expected")
+    out = Image.new("P", (LABEL_W * 4, LABEL_H))
+    out.putpalette(sum(([min(255, n * 48)] * 3 for n in range(16)), []))
+    for k, ch in enumerate(letters):
+        body, mark = MARKS.get(ch, (ch, []))
+        if body in letters:
+            cell = gothic_cell(grey, boxes[letters.index(body)], mark)
+        else:
+            raise ValueError(f"gothic sheet: {ch!r} needs the body letter {body!r}")
+        for y, row in enumerate(cell):
+            for x, n in enumerate(row):
+                out.putpixel(((k % 8) * CELL + x, (k // 8) * CELL + y), n)
+    return out
 
 
 def sel_cells() -> List[List[int]]:
@@ -136,19 +257,52 @@ def sel_cells() -> List[List[int]]:
     return rows
 
 
-def records(vram: bytes, labels_dir: str = LABELS_DIR) -> List[Tuple[str, int, int, int, int, List[List[int]]]]:
-    out = [(name, x, y, LABEL_W, LABEL_H, label_nibbles(os.path.join(labels_dir, f"{name}.png")))
-           for name, (x, y) in LABELS.items()]
+Record = Tuple[str, int, int, int, int, List[List[int]], List[bytes]]  # name, x, y, w, h, nibbles, stock rows
+
+
+def records(vram: bytes, labels_dir: str = LABELS_DIR, hud_vram: bytes = b"") -> List[Record]:
+    """Every record with its stock rows: the file select art against ``vram`` (a file select dump), the HUD
+    plates against ``hud_vram`` (a gameplay dump), the gothic page with no stock rows (the port writes it from
+    the gothic word hook with both hashes 0, never by VRAM look)."""
+    out: List[Record] = []
+    for name, (x, y) in LABELS.items():
+        out.append((name, x, y, LABEL_W, LABEL_H, label_nibbles(os.path.join(labels_dir, f"{name}.png")),
+                    stock_rows(vram, x, y, LABEL_W, LABEL_H)))
     for y0 in SHEET_COPIES:
-        out.append((f"sheet{y0}", SHEET_X, y0 + SEL_FIRST_ROW * 8, 32, SEL_ROWS * 8, sel_cells()))
+        y = y0 + SEL_FIRST_ROW * 8
+        out.append((f"sheet{y0}", SHEET_X, y, 32, SEL_ROWS * 8, sel_cells(), stock_rows(vram, SHEET_X, y, 32, SEL_ROWS * 8)))
+    gothic = label_nibbles(os.path.join(labels_dir, "gothic.png"))
+    if any(n not in GOTHIC_LEVELS for row in gothic for n in row):
+        raise ValueError("gothic.png: a nibble outside the stock levels")
+    if any(gothic[y][x] >= GOTHIC_INK for y in range(LABEL_H) for x in range(LABEL_W * 4)
+           if y % CELL in (0, CELL - 1) or x % CELL in (0, CELL - 1)):
+        raise ValueError("gothic.png: ink on a cell border")
+    out.append(("gothic", GOTHIC_X, GOTHIC_Y, LABEL_W, LABEL_H, gothic, []))
+    for y in (hud_plates.RICHTER_Y, hud_plates.PAUSE_Y):
+        for x in hud_plates.PAGES:
+            stock = stock_rows(hud_vram or vram, x, y, hud_plates.W // 4, hud_plates.H)
+            out.append((f"hud{y}_{x}", x, y, hud_plates.W // 4, hud_plates.H, hud_plates.plate(texels(stock), y), stock))
+    x, y, w, h = BANNER
+    art = label_nibbles(os.path.join(labels_dir, "bloodlines.png"), w, h)
+    if any(row[0] or row[1] or row[-2] or row[-1] for row in art):
+        raise ValueError("bloodlines.png: ink in the 2-texel side margin")
+    out.append(("bloodlines", x, y, w, h, art, stock_rows(hud_vram or vram, x, y, w, h)))
     return out
 
 
-def build(vram: bytes, labels_dir: str = LABELS_DIR) -> bytes:
-    if len(vram) != VRAM_W * VRAM_H * 2:
-        raise ValueError(f"VRAM dump: {len(vram)} bytes, expected {VRAM_W * VRAM_H * 2}")
-    recs = records(vram, labels_dir)
-    return MAGIC + struct.pack("<II", 1, len(recs)) + b"".join(record(vram, x, y, w, h, n) for _, x, y, w, h, n in recs)
+def build(vram: bytes, labels_dir: str = LABELS_DIR, hud_vram: bytes = b"") -> bytes:
+    for dump in (vram, hud_vram or vram):
+        if len(dump) != VRAM_W * VRAM_H * 2:
+            raise ValueError(f"VRAM dump: {len(dump)} bytes, expected {VRAM_W * VRAM_H * 2}")
+    out = bytearray()
+    recs = records(vram, labels_dir, hud_vram)
+    for _, x, y, w, h, nibbles, stock in recs:
+        body = pack(nibbles)
+        if len(body) != w * h * 2:
+            raise ValueError(f"record {x},{y}: {len(body)} bytes for {w}x{h} halfwords")
+        first, whole = (fnv(stock[0]), fnv(b"".join(stock))) if stock else (0, 0)
+        out += struct.pack("<HHHHII", x, y, w, h, first, whole) + body
+    return MAGIC + struct.pack("<II", 1, len(recs)) + bytes(out)
 
 
 def parse(data: bytes) -> List[Tuple[int, int, int, int, int, int, bytes]]:
@@ -164,15 +318,16 @@ def parse(data: bytes) -> List[Tuple[int, int, int, int, int, int, bytes]]:
     return out
 
 
-def preview(vram: bytes, out_dir: str, labels_dir: str = LABELS_DIR, scale: int = 4) -> List[str]:
-    """One PNG per record, stock and new side by side in the CLUT's colours (the sheet in grey), at ``scale``."""
+def preview(vram: bytes, out_dir: str, labels_dir: str = LABELS_DIR, scale: int = 4, hud_vram: bytes = b"") -> List[str]:
+    """One PNG per record, stock and new side by side in the CLUT's colours (the sheets and plates in grey), at
+    ``scale``."""
     from PIL import Image
 
     os.makedirs(out_dir, exist_ok=True)
     paths = []
-    for name, x, y, w, h, new in records(vram, labels_dir):
-        stock = texels(stock_rows(vram, x, y, w, h))
-        grey = name.startswith("sheet")
+    for name, x, y, w, h, new, stock_ in records(vram, labels_dir, hud_vram):
+        stock = texels(stock_) if stock_ else [[0] * (w * 4) for _ in range(h)]
+        grey = not name.startswith(tuple(LABELS))
         im = Image.new("RGB", (w * 4, h * 2 + 2), (255, 0, 255))
         for k, nibbles in enumerate((stock, new)):
             for yy, row in enumerate(nibbles):
@@ -185,20 +340,26 @@ def preview(vram: bytes, out_dir: str, labels_dir: str = LABELS_DIR, scale: int 
 
 
 def main(argv: List[str]) -> int:
-    if len(argv) in (3, 4) and argv[0] == "build":
+    if len(argv) in (4, 5) and argv[0] == "build":
         with open(argv[1], "rb") as f:
             vram = f.read()
-        data = build(vram)
-        ps1_text._write(argv[2], data)
-        print(f"{argv[2]}: {len(data)} bytes, {len(parse(data))} records")
-        if len(argv) == 4:
-            print("\n".join(preview(vram, argv[3])))
+        with open(argv[2], "rb") as f:
+            hud_vram = f.read()
+        data = build(vram, hud_vram=hud_vram)
+        ps1_text._write(argv[3], data)
+        print(f"{argv[3]}: {len(data)} bytes, {len(parse(data))} records")
+        if len(argv) == 5:
+            print("\n".join(preview(vram, argv[4], hud_vram=hud_vram)))
         return 0
-    if len(argv) == 3 and argv[0] == "quantize":
+    if len(argv) == 3 and argv[0] == "banner":
+        banner(argv[1]).save(argv[2])
+        print(argv[2])
+        return 0
+    if len(argv) == 3 and argv[0] in ("quantize", "gothic"):
         from PIL import Image
 
         with Image.open(argv[1]) as im:
-            quantize(im).save(argv[2])
+            (quantize if argv[0] == "quantize" else gothic_sheet)(im).save(argv[2])
         print(argv[2])
         return 0
     print(__doc__)

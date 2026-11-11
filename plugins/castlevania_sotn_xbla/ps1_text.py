@@ -19,9 +19,10 @@ Text kinds and their bytes:
   spell names and descriptions, bestiary entries, the System-menu help lines.
 - ``script``: a cutscene script (ASCII text, ``1A xx`` = ``latin1.bin`` cell ``xx - 0x80``, op codes), one
   text unit per dialogue box; the six-pointer language table of the scene picks the script by language.
-- ``sel``: the hint lines of the file select / name entry screen (``Select``, ``Decide``, ...): ``menu`` bytes, but
-  that screen draws every byte as a cell of its own 16 x 16 sheet in the PS1 VRAM (no ``01 xx`` escape), so the
-  Ukrainian letters are single bytes 0x60.. (``SEL_CODE``), the kana cells ``ps1_vram`` redraws.
+- ``sel``: the hint lines of the file select / name entry screen (``Select``, ``Decide``, ...) and the dialogue
+  speaker names: ``menu`` bytes, but these drawers show every byte as a cell of the 16 x 16 sheet in the PS1 VRAM
+  (no ``01 xx`` escape), so the Ukrainian letters are single bytes 0x60.. (``SEL_CODE``), the kana cells
+  ``ps1_vram`` redraws; a letter with a Latin twin takes the Latin cell (``HOMOGLYPHS``).
 
 Ukrainian letters: ``menu`` and ``script`` text reaches ``latin1.bin`` cells 0x80.. (``UA_CELLS``, drawn in
 the stock 8x8 style by ``cyrillic_sheet``); ``cstr`` text uses the BIOS font's own Cyrillic (Shift-JIS 0x84xx)
@@ -83,12 +84,25 @@ SYSTEM_HELP_COUNT = 8
 # Yes, No, Confirm, Error, "matted" (the second line of "Not formatted").
 NAME_ENTRY_LABELS = 0x82D5C5D0
 NAME_ENTRY_LABELS_COUNT = 10
-# The dialogue speaker names the scene overlays point at (menu font, English only). "Richter" (two string copies)
-# and "Dracula" are no menu word, so no other block reaches them; the other speakers (Alucard, Maria, Shaft, ...)
-# are menu words whose copies ``_pointer_copies`` claims, as it claims the other slots of these three.
-SPEAKER_SLOTS = (0x82D56F38, 0x82D56F3C, 0x82CF3E3C)  # Richter, Dracula, Richter (prologue; Maria's castle scene)
+# The dialogue speaker names (English only): each scene overlay keeps a pointer table of its speakers (after a
+# 0x01A101A1 word), 16 tables in all, and the file select keeps one more (Alucard, Maria, Richter). One slot per
+# distinct string, the first three in their first order; ``_pointer_copies`` claims the other 26 slots. The name
+# drawer shows one sheet cell per byte, so the block is of the ``sel`` kind.
+SPEAKER_SLOTS = (0x82D56F38, 0x82D56F3C, 0x82CF3E3C,  # Richter, Dracula, Richter (Maria's castle scene)
+                 0x82CD3538, 0x82CDDE24, 0x82CD3540, 0x82D261A8,  # Alucard, Maria, Shaft, Death
+                 0x82D2CC88, 0x82D2CC8C, 0x82D3E910, 0x82CDA3DC,  # Lisa, Succubus, Master Librarian, Ferryman
+                 0x82CF3E34, 0x82CF3E38)  # Alucard, Maria (Maria's castle scene: its own strings)
+# The name entry screen's "Delete" hint: the code names the string by address (no pointer slot), so the Ukrainian
+# word is written in place, in the six cells of the stock one.
+NAME_ENTRY_DELETE = (0x82211D44, "Стерти")
 # The status screen's ATT/DEF labels: a [language][2] table of BIOS-font strings; the EN pair comes first.
 STATUS_LABELS = 0x82D3DE60
+# The status/Equip menu (sub_82248538) builds its ATT/DEF labels from cell indexes over a Shift-JIS letter list
+# instead: the list ("ＡＴＤＥＦＧＩＶＲＮ" + 0x8649) and the two index strings (ATT = 0 1 1, DEF = 2 3 4), written
+# in place: the list's first five slots become А Т К З Х (Shift-JIS 0x8440..), ATT = АТК, DEF = ЗАХ.
+STATUS_RAW = ((0x821FF4DC, bytes.fromhex("84408453844B84488456")),
+              (0x821FF4D4, bytes.fromhex("000102FF")),
+              (0x821FF4CC, bytes.fromhex("030004FF")))
 SCRIPT_RANGE = (0x82C00000, 0x82E00000)
 LATIN1_BLOCK = bios_font.LATIN1_BLOCK  # 128 glyphs of 16x18, 36 bytes each (codes 0x8600..0x867F)
 
@@ -564,7 +578,7 @@ def unpack(image_path: str) -> dict:
         *_definition_blocks(image),
         *_equip_blocks(image),
         _system_help_block(image), _name_entry_block(image),
-        _pointer_block(image, "speaker names", "menu", list(SPEAKER_SLOTS)),
+        _pointer_block(image, "speaker names", "sel", list(SPEAKER_SLOTS)),
         _pointer_block(image, "status labels", "cstr", [STATUS_LABELS, STATUS_LABELS + 4]),
         *scripts,
     ]
@@ -744,6 +758,11 @@ def build_patch(doc: dict) -> bytes:
     glyphs = bios_font.asset()
     raws.append((bios_font.CYRILLIC_GLYPHS, glyphs[:bios_font.CYRILLIC_BYTES]))
     raws.append((LATIN1_BLOCK, glyphs[bios_font.CYRILLIC_BYTES:]))
+    raws.extend(STATUS_RAW)
+    address, word = NAME_ENTRY_DELETE
+    if len(encode_sel(word)) > 6:
+        raise ValueError(f"name entry: {word!r} does not fit the six cells of Delete")
+    raws.append((address, encode_sel(word) + b"\xff\x00"))
 
     out = bytearray(MAGIC + struct.pack(">II", 1, len(pool)) + pool)
     out += struct.pack(">I", len(ptrs))
