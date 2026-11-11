@@ -19,6 +19,9 @@ Text kinds and their bytes:
   spell names and descriptions, bestiary entries, the System-menu help lines.
 - ``script``: a cutscene script (ASCII text, ``1A xx`` = ``latin1.bin`` cell ``xx - 0x80``, op codes), one
   text unit per dialogue box; the six-pointer language table of the scene picks the script by language.
+- ``sel``: the hint lines of the file select / name entry screen (``Select``, ``Decide``, ...): ``menu`` bytes, but
+  that screen draws every byte as a cell of its own 16 x 16 sheet in the PS1 VRAM (no ``01 xx`` escape), so the
+  Ukrainian letters are single bytes 0x60.. (``SEL_CODE``), the kana cells ``ps1_vram`` redraws.
 
 Ukrainian letters: ``menu`` and ``script`` text reaches ``latin1.bin`` cells 0x80.. (``UA_CELLS``, drawn in
 the stock 8x8 style by ``cyrillic_sheet``); ``cstr`` text uses the BIOS font's own Cyrillic (Shift-JIS 0x84xx)
@@ -80,6 +83,12 @@ SYSTEM_HELP_COUNT = 8
 # Yes, No, Confirm, Error, "matted" (the second line of "Not formatted").
 NAME_ENTRY_LABELS = 0x82D5C5D0
 NAME_ENTRY_LABELS_COUNT = 10
+# The dialogue speaker names the scene overlays point at (menu font, English only). "Richter" (two string copies)
+# and "Dracula" are no menu word, so no other block reaches them; the other speakers (Alucard, Maria, Shaft, ...)
+# are menu words whose copies ``_pointer_copies`` claims, as it claims the other slots of these three.
+SPEAKER_SLOTS = (0x82D56F38, 0x82D56F3C, 0x82CF3E3C)  # Richter, Dracula, Richter (prologue; Maria's castle scene)
+# The status screen's ATT/DEF labels: a [language][2] table of BIOS-font strings; the EN pair comes first.
+STATUS_LABELS = 0x82D3DE60
 SCRIPT_RANGE = (0x82C00000, 0x82E00000)
 LATIN1_BLOCK = bios_font.LATIN1_BLOCK  # 128 glyphs of 16x18, 36 bytes each (codes 0x8600..0x867F)
 
@@ -91,6 +100,9 @@ CELL_OF = {ch: i for i, ch in reversed(list(enumerate(CELLS)))}
 # latin1.bin cells 0x80.. that Ukrainian text takes (the same numbering for menu `01 xx` and script `1A xx`).
 UA_CELLS = "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯ" "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя" "«»—’…"
 UA_CODE = {ch: 0x80 + i for i, ch in enumerate(UA_CELLS)}
+# The file select screen's own sheet: the Ukrainian letters in its kana cells (rows 6.. of 16 cells).
+SEL_CODE = {ch: 0x60 + i for i, ch in enumerate(UA_CELLS)}
+SEL_CHAR = {code: ch for ch, code in SEL_CODE.items()}
 # cstr: Ukrainian-only letters in the Latin-1 block's unused cells; the rest is Shift-JIS Cyrillic.
 CSTR_PRIVATE = {ch: i for i, ch in enumerate(bios_font.PRIVATE)}
 CSTR_LATIN = {"ʼ": "’"}
@@ -208,6 +220,39 @@ def encode_menu(text: str) -> bytes:
                 out += bytes([0x01, ch.encode("cp1252")[0]])
             else:
                 raise ValueError(f"menu text: no cell for {ch!r}")
+    return bytes(out)
+
+
+# --- sel kind -----------------------------------------------------------------------------------------------
+
+def decode_sel(data: bytes) -> str:
+    out = []
+    i = 0
+    while i < len(data):
+        b = data[i]
+        if b == 0xFF:
+            out.append(_tag(data[i:i + 2]))
+            i += 2
+            continue
+        out.append(SEL_CHAR[b] if b in SEL_CHAR else CELLS[b] if b < len(CELLS) else _tag(data[i:i + 1]))
+        i += 1
+    return "".join(out)
+
+
+def encode_sel(text: str) -> bytes:
+    out = bytearray()
+    for i, part in enumerate(TAG_RE.split(text)):
+        if i % 2:  # a {XX ..} tag
+            out += bytes.fromhex(part)
+            continue
+        for ch in part:
+            ch = HOMOGLYPHS.get(ch, ch)  # look-alikes take the sheet's own Latin cell (the file ships no stock art)
+            if ch in SEL_CODE:
+                out.append(SEL_CODE[ch])
+            elif ch in CELL_OF:
+                out.append(CELL_OF[ch])
+            else:
+                raise ValueError(f"file select text: no cell for {ch!r}")
     return bytes(out)
 
 
@@ -366,7 +411,8 @@ def encode_unit(text: str) -> Tuple[bytes, List[Tuple[int, int, int]]]:
 
 
 CODECS = {"menu": (decode_menu, encode_menu), "cstr": (decode_cstr, encode_cstr),
-          "script": (decode_script, encode_script)}
+          "script": (decode_script, encode_script), "sel": (decode_sel, encode_sel)}
+CELL_KINDS = ("menu", "sel")  # one byte a cell, FF 00 ends the string
 
 
 # --- the image ----------------------------------------------------------------------------------------------
@@ -392,7 +438,7 @@ class Image:
 
 
 def _pointer_block(image: Image, name: str, kind: str, slots: List[int]) -> dict:
-    read = image.menu_string if kind == "menu" else image.cstring
+    read = image.menu_string if kind in CELL_KINDS else image.cstring
     decode = CODECS[kind][0]
     lines = []
     for slot in slots:
@@ -441,7 +487,7 @@ def _equip_blocks(image: Image) -> List[dict]:
 
 
 def _name_entry_block(image: Image) -> dict:
-    return _pointer_block(image, "name entry labels", "menu",
+    return _pointer_block(image, "name entry labels", "sel",
                           [NAME_ENTRY_LABELS + 4 * i for i in range(NAME_ENTRY_LABELS_COUNT)])
 
 
@@ -518,6 +564,8 @@ def unpack(image_path: str) -> dict:
         *_definition_blocks(image),
         *_equip_blocks(image),
         _system_help_block(image), _name_entry_block(image),
+        _pointer_block(image, "speaker names", "menu", list(SPEAKER_SLOTS)),
+        _pointer_block(image, "status labels", "cstr", [STATUS_LABELS, STATUS_LABELS + 4]),
         *scripts,
     ]
     free = free_runs(image, scripts)
@@ -689,7 +737,7 @@ def build_patch(doc: dict) -> bytes:
             else:
                 raise ValueError(f"{block['name']}: no free runs of its own scene (document from an old unpack)")
             continue
-        end = b"\xff\x00" if kind == "menu" else b"\0"
+        end = b"\xff\x00" if kind in CELL_KINDS else b"\0"
         for line, slots in zip(block["lines"], block["slots"]):
             off = put(encode(line) + end)
             ptrs.extend((slot, off) for slot in slots)

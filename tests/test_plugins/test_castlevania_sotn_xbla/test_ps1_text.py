@@ -147,6 +147,9 @@ def test_real_image_unpacks_every_table_byte_exact():
     assert by["system help"]["lines"][0] == "Button set－up" and len(by["system help"]["de"]) == 7
     assert by["name entry labels"]["lines"] == ["Select", "Decide", "Cancel", "Input", "Not for-", "Yes", "No",
                                                 "Confirm", "Error", "matted"]
+    assert by["speaker names"]["lines"] == ["Richter", "Dracula", "Richter"]
+    assert len(by["speaker names"]["slots"][0]) == 4 and 0x82D5C9B4 in by["speaker names"]["slots"][0]
+    assert by["status labels"]["lines"] == ["ATT", "DEF"] and 0x82D3DE80 in by["status labels"]["slots"][0]
     scripts = [b for b in doc["blocks"] if b["kind"] == "script"]
     assert len(scripts) == 27 and by["script 82D55DEC"]["lines"][0].endswith("in this world!{03 30}{06}")
     assert by["script 82D55DEC"]["ja"][0].endswith("お前の住む世界ではない。{03 3C}{06}")
