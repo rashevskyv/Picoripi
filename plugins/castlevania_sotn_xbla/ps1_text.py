@@ -22,7 +22,8 @@ Text kinds and their bytes:
 
 Ukrainian letters: ``menu`` and ``script`` text reaches ``latin1.bin`` cells 0x80.. (``UA_CELLS``, drawn in
 the stock 8x8 style by ``cyrillic_sheet``); ``cstr`` text uses the BIOS font's own Cyrillic (Shift-JIS 0x84xx)
-and six ``86 00..05`` cells for Ґ Є Ї ґ є ї, written into the Latin-1 block by ``RAW`` records.
+and eight ``86 00..07`` cells for Ґ Є Ї ґ є ї І і, written into the Latin-1 block by ``RAW`` records; both glyph
+sets are redrawn for the port's 16 -> 12 px squeeze (``bios_font``).
 
 Picoripi document (``source/ps1text.json``)::
 
@@ -45,6 +46,7 @@ import zipfile
 from typing import Any, List, Optional, Tuple
 
 from plugins.castlevania_sotn import script as ps1_script
+from plugins.castlevania_sotn_xbla import bios_font
 
 FORMAT = "sotn-xbla-ps1text"
 BASE = 0x82000000
@@ -68,7 +70,7 @@ ITEM_COUNT = 217
 SPELL_DEFS = 0x82DFD718
 SPELL_COUNT = 8
 SCRIPT_RANGE = (0x82C00000, 0x82E00000)
-LATIN1_BLOCK = 0x82E04E78  # 128 glyphs of 16x18, 36 bytes each (codes 0x8600..0x867F)
+LATIN1_BLOCK = bios_font.LATIN1_BLOCK  # 128 glyphs of 16x18, 36 bytes each (codes 0x8600..0x867F)
 
 # The 8x8 cell font's characters (sotn-decomp tools/sotn_str), as in the PS1 plugin.
 CELLS = (' !"#$%&\'()男+,-./' '0123456789:人手=玉?' '石ABCDEFGHIJKLMNO' 'PQRSTUVWXYZ[剣]盾_'
@@ -79,8 +81,8 @@ CELL_OF = {ch: i for i, ch in reversed(list(enumerate(CELLS)))}
 UA_CELLS = "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯ" "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя" "«»—’…"
 UA_CODE = {ch: 0x80 + i for i, ch in enumerate(UA_CELLS)}
 # cstr: Ukrainian-only letters in the Latin-1 block's unused cells; the rest is Shift-JIS Cyrillic.
-CSTR_PRIVATE = {"Ґ": 0, "Є": 1, "Ї": 2, "ґ": 3, "є": 4, "ї": 5}
-CSTR_LATIN = {"І": "I", "і": "i", "ʼ": "’"}
+CSTR_PRIVATE = {ch: i for i, ch in enumerate(bios_font.PRIVATE)}
+CSTR_LATIN = {"ʼ": "’"}
 
 # A tag: op and parameter bytes; ``@u.k`` stands for a pointer to op k of box u of the same script (jump targets,
 # re-pointed when the script is rebuilt). The game fills every pointer field after load: scripts are read from a
@@ -583,40 +585,6 @@ def cyrillic_sheet(stock_sheet: bytes, game_font: bytes) -> bytes:
     return bytes(sheet)
 
 
-# The six cstr-only letters as 16x18 BIOS-style glyphs (the Latin-1 block's cell size), composed from the
-# BIOS font's С с I i Г г.
-BIOS_GLYPHS = {
-    "Ґ": ["...........#....", "...........#....", "....#########...", "....#...........", "....#...........",
-          "....#...........", "....#...........", "....#...........", "....#...........", "....#...........",
-          "....#...........", "....#...........", "....#...........", "....#...........", "....#...........",
-          "....#...........", "................", "................"],
-    "Є": ["................", "................", "................", "................", ".....#####......",
-          "...##.....##....", "...#.......#....", "..#.........#...", "..#.............", "..#.............",
-          "..#..#####......", "..#.............", "..#.............", "..#.............", "...#.......#....",
-          "...##.....##....", ".....#####......", "................"],
-    "Ї": [".....##...##....", ".....##...##....", "................", "................", ".......#........",
-          ".......#........", ".......#........", ".......#........", ".......#........", ".......#........",
-          ".......#........", ".......#........", ".......#........", ".......#........", ".......#........",
-          ".......#........", ".......#........", "................"],
-    "ґ": ["................", "................", "................", "................", "................",
-          "..........#.....", "..........#.....", "....#######.....", "....#...........", "....#...........",
-          "....#...........", "....#...........", "....#...........", "....#...........", "....#...........",
-          "....#...........", "....#...........", "................"],
-    "є": ["................", "................", "................", "................", "................",
-          "................", "................", "................", ".....####.......", "....#....#......",
-          "...#......#.....", "...#............", "...#.#####......", "...#............", "...#......#.....",
-          "....#....#......", ".....####.......", "................"],
-    "ї": ["................", "................", "................", "................", ".....##...##....",
-          ".....##...##....", "................", "................", ".......#........", ".......#........",
-          ".......#........", ".......#........", ".......#........", ".......#........", ".......#........",
-          ".......#........", ".......#........", "................"],
-}
-
-
-def bios_glyph_bytes(rows: List[str]) -> bytes:
-    return b"".join(struct.pack(">H", int(row.replace("#", "1").replace(".", "0"), 2)) for row in rows)
-
-
 # --- the patch file -----------------------------------------------------------------------------------------
 
 def build_patch(doc: dict) -> bytes:
@@ -661,8 +629,9 @@ def build_patch(doc: dict) -> bytes:
         for line, slots in zip(block["lines"], block["slots"]):
             off = put(encode(line) + end)
             ptrs.extend((slot, off) for slot in slots)
-    for ch, cell in CSTR_PRIVATE.items():
-        raws.append((LATIN1_BLOCK + cell * 36, bios_glyph_bytes(BIOS_GLYPHS[ch])))
+    glyphs = bios_font.asset()
+    raws.append((bios_font.CYRILLIC_GLYPHS, glyphs[:bios_font.CYRILLIC_BYTES]))
+    raws.append((LATIN1_BLOCK, glyphs[bios_font.CYRILLIC_BYTES:]))
 
     out = bytearray(MAGIC + struct.pack(">II", 1, len(pool)) + pool)
     out += struct.pack(">I", len(ptrs))

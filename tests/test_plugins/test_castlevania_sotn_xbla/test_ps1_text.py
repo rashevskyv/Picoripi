@@ -8,6 +8,7 @@ import struct
 import pytest
 
 import romhacking_root
+from plugins.castlevania_sotn_xbla import bios_font
 from plugins.castlevania_sotn_xbla import ps1_text as P
 from plugins.castlevania_sotn_xbla.rules import GameRules
 
@@ -27,7 +28,8 @@ def test_cstr_uses_shift_jis_cyrillic_and_private_cells_for_the_ukrainian_only_l
     raw = b"Displays enemy\x81fs name"
     assert P.decode_cstr(raw) == "Displays enemy’s name"
     assert P.encode_cstr("Displays enemy’s name") == raw
-    assert P.encode_cstr("Сувій феї") == "Сув".encode("cp932") + b"i" + "й феї"[:-1].encode("cp932") + b"\x86\x05"
+    assert P.encode_cstr("Сувій феї") == "Сув".encode("cp932") + b"\x86\x07" + "й феї"[:-1].encode("cp932") + b"\x86\x05"
+    assert P.encode_cstr("Ім’я") == b"\x86\x06" + "м’я".encode("cp932")
     assert P.encode_cstr("Ґ") == b"\x86\x00" and P.decode_cstr(b"\x86\x69") == "é"
     with pytest.raises(ValueError):
         P.encode_cstr("\u0100")
@@ -72,10 +74,15 @@ def test_build_patch_lays_out_pool_pointers_and_raw_writes():
     assert ptrs == [(0x82E04730, 0), (0x82E04734, 0)]
     at += 4 + 8 * n
     m = struct.unpack_from(">I", data, at)[0]
-    assert m == len(P.CSTR_PRIVATE)
+    assert m == 2  # the BIOS font's Cyrillic glyphs, then the private Latin-1 block cells
+    glyphs = bios_font.asset()
     address, length = struct.unpack_from(">II", data, at + 4)
-    assert (address, length) == (P.LATIN1_BLOCK, 36)
-    assert data[at + 12:at + 12 + 36] == P.bios_glyph_bytes(P.BIOS_GLYPHS["Ґ"])
+    assert (address, length) == (bios_font.CYRILLIC_GLYPHS, bios_font.CYRILLIC_BYTES)
+    assert data[at + 12:at + 12 + length] == glyphs[:length]
+    at += 12 + length
+    address, length = struct.unpack_from(">II", data, at)
+    assert (address, length) == (P.LATIN1_BLOCK, 36 * len(P.CSTR_PRIVATE))
+    assert data[at + 8:at + 8 + length] == glyphs[bios_font.CYRILLIC_BYTES:]
 
 
 def test_build_patch_places_scripts_in_the_smallest_free_run_of_their_own_scene():
@@ -88,7 +95,7 @@ def test_build_patch_places_scripts_in_the_smallest_free_run_of_their_own_scene(
          "slots": [[], []]}]}
     data = P.build_patch(doc)
     assert struct.unpack_from(">II", data, 8) == (1, 0) and struct.unpack_from(">I", data, 16) == (0,)
-    assert struct.unpack_from(">I", data, 20) == (2 + len(P.CSTR_PRIVATE),)
+    assert struct.unpack_from(">I", data, 20) == (2 + 2,)
     assert data[24:36] == struct.pack(">II", 0x82D55E18, 4) + b"Hi\x06\x00"
     assert data[36:48] == struct.pack(">II", 0x82D55DEC, 4) + struct.pack(">I", 0x82D55E18)
     with pytest.raises(ValueError):  # the other scene's run never takes this scene's body
