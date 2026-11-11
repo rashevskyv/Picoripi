@@ -745,6 +745,12 @@ tokens: 66.5k
   `translation\fonts\SYSTEM_8x8.BIN` (клітинки кани) та `MENU_12x12_UA.BIN`; збірка кладе клітинки 12x12 і
   малу заглушку пошуку гліфа у вільну ділянку `0.BIN`/`1.BIN`, а рядки, що не вміщаються у свою групу,
   переносить туди ж замість зупинки збірки. Повноширинні розділові знаки й цифри зберігаються як ASCII.
+  Помаранчеві слова меню, які екрани малюють картинками (Select, Decide, Cancel, Input, System RAM,
+  Cartridge RAM), дає `python -m plugins.castlevania_sotn_saturn.title_labels <source\title\TITLE_MENUS.BIN>
+  <translation\title>` (`title_labels.py`: українські літери як редаговані маски штрихів, затінені як рідні
+  літери; дворядкові заголовки отримують рамки на один ряд клітинок вищі); він пише
+  `translation\title\TITLE_MENUS.BIN` (збірка пакує його) і PNG «до/після» для кожного напису в
+  `translation\title\labels`.
 - `pokemon_nx` — Pokémon Sword/Shield (з обома доповненнями) і Pokémon Legends: Arceus (Switch). **Source:**
   тека `source` робочої теки (`1_unpack.bat`: гра + останнє оновлення): `bin\message\English\common` і
   `script` `*.dat` (один блок на файл; `.tbl` поруч дає назву кожного рядка), `bin\font` (`.BFOTF`,

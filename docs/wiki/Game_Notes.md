@@ -752,6 +752,11 @@ This page holds the technical notes of each game plugin: which folder is the **S
   `translation\fonts\SYSTEM_8x8.BIN` (kana cells) and `MENU_12x12_UA.BIN`; the build puts the 12x12 cells
   and a small glyph-lookup stub into a free area of `0.BIN`/`1.BIN`, and pool strings that outgrow their
   group move to the same area instead of failing the build. Full-width punctuation and digits save as ASCII.
+  The orange menu words the menu screens draw as pictures (Select, Decide, Cancel, Input, System RAM,
+  Cartridge RAM) come from `python -m plugins.castlevania_sotn_saturn.title_labels <source\title\TITLE_MENUS.BIN>
+  <translation\title>` (`title_labels.py`: the Ukrainian letters as editable stroke masks, shaded like the
+  stock letters; the two-line headings get one cell row taller boxes); it writes `translation\title\TITLE_MENUS.BIN`
+  (the build packs it) and a before/after PNG per label in `translation\title\labels`.
 - `pokemon_nx` — Pokémon Sword/Shield (with both DLC) and Pokémon Legends: Arceus (Switch). **Source:** the
   workspace's `source` (`1_unpack.bat`: base + newest update): `bin\message\English\common` and `script`
   `*.dat` (one block per file; the `.tbl` next to it names each line), `bin\font` (`.BFOTF`, `bmp\*.bffnt`)

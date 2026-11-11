@@ -271,7 +271,8 @@ def test_a_speaker_name_grows_up_to_its_slot_and_the_routine_shows_its_new_glyph
     death, _ = codec.encode("n", "Смерть")
     new = zt.apply_text("BOSS_R12.PRG", boss, {0xC22A: death})
     assert new[0xC22A:0xC234] == death + bytes(4) and new[0xC235] == 6 and new[0xC234] == 7
-    assert sum(a != b for a, b in zip(boss, new)) == 7               # 6 letters and the count, nothing else
+    # 6 letters, the count and the routine's kana voicing-mark test (0xF000 -> 0: a glyph >= 0x80 is one sprite)
+    assert sum(a != b for a, b in zip(boss, new)) == 8 and boss[0x16AA:0x16AC] == b"\xf0\x00" and new[0x16AA:0x16AC] == bytes(2)
     with pytest.raises(zt.Fail):
         zt.apply_text("BOSS_R12.PRG", boss, {0xC22A: codec.encode("n", "Смерть Смерть")[0]})
     # a name longer than its slot takes room from the other names of its table: slots are re-laid out
