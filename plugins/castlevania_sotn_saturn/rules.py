@@ -113,10 +113,6 @@ class GameRules(BaseGameRules):
                 if unknown:
                     log_warning(f"{self._bank.get('file')}: string {index}: no letter in the font for "
                                 f"{' '.join(sorted(set(unknown)))}; saved as '?'")
-                if kind == "n" and len(raw) != len(old):
-                    log_warning(f"{self._bank.get('file')}: speaker name {index} keeps {len(old)} letters "
-                                f"(padded with spaces or cut)")
-                    raw = raw[:len(old)].ljust(len(old), b"\0")
                 entry["hex"] = raw.hex()
         return {**self._bank, "strings": strings}
 

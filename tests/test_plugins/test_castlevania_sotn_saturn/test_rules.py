@@ -94,12 +94,12 @@ def test_an_untouched_string_keeps_its_bytes_and_an_edit_is_encoded():
     assert rules.save_data_to_json_obj(blocks, names) == bank
     blocks[0][0] = "UA TEST"
     blocks[1][0] = "Short Sword II"
-    blocks[2][0] = "Mariya"                             # a speaker name keeps its glyph count
+    blocks[2][0] = "Смерть"                             # a speaker name may grow: the build checks its slot
     saved = rules.save_data_to_json_obj(blocks, names)
     assert bytes.fromhex(saved["strings"][0]["hex"]) == b"UA TEST"
     assert saved["strings"][1] == bank["strings"][1]
     assert codec.decode("c", bytes.fromhex(saved["strings"][2]["hex"])) == "Short Sword II"
-    assert codec.decode("n", bytes.fromhex(saved["strings"][3]["hex"])) == "Mariy"
+    assert codec.decode("n", bytes.fromhex(saved["strings"][3]["hex"])) == "Смерть"
 
 
 @needs_data
@@ -254,3 +254,28 @@ def test_an_empty_translation_changes_nothing_and_a_longer_string_moves_its_pool
         zt.apply_text("TITLE.PRG", title, {0x1358: b"x" * 400})
     mirrored, placed, runs = zt.mirror(title, new, b"head" + title + b"tail")
     assert placed == runs and mirrored == b"head" + new + b"tail"
+
+
+@needs_data
+def test_a_speaker_name_grows_up_to_its_slot_and_the_routine_shows_its_new_glyph_count():
+    zt = _zt()
+    with zt.Disc(zt.WORKSPACE / "ISO" / "Dracula_X_Ultimate_v1.1.bin") as disc:
+        entries = disc.entries()
+        boss = disc.read(entries["BOSS_R12.PRG"].lba, entries["BOSS_R12.PRG"].size)
+        extra = disc.read(entries["STAGE_EX.PRG"].lba, entries["STAGE_EX.PRG"].size)
+        library = disc.read(entries["LIBRARY.PRG"].lba, entries["LIBRARY.PRG"].size)
+    names = {t["o"]: t for t in zt.name_tables("BOSS_R12.PRG", boss)}
+    assert {o: (zt.c32_text(t["raw"]), t["slot"], t["count_at"]) for o, t in names.items()} == {
+        0xC220: ("Alucard", 10, 0xC234), 0xC22A: ("Death", 10, 0xC235)}
+    assert [zt.c32_text(t["raw"]) for t in zt.name_tables("STAGE_EX.PRG", extra)] == ["Alucard", "Lisa", "Succubus"]
+    death, _ = codec.encode("n", "Смерть")
+    new = zt.apply_text("BOSS_R12.PRG", boss, {0xC22A: death})
+    assert new[0xC22A:0xC234] == death + bytes(4) and new[0xC235] == 6 and new[0xC234] == 7
+    assert sum(a != b for a, b in zip(boss, new)) == 7               # 6 letters and the count, nothing else
+    with pytest.raises(zt.Fail):
+        zt.apply_text("BOSS_R12.PRG", boss, {0xC22A: codec.encode("n", "Смерть Смерть")[0]})
+    # a name longer than its slot takes room from the other names of its table: slots are re-laid out
+    lib = zt.apply_text("LIBRARY.PRG", library, {0x190A8: codec.encode("n", "Алукард")[0],
+                                                 0x190B2: codec.encode("n", "Майстер-бібліотекар")[0]})
+    assert codec.decode("n", lib[0x190B0:0x190C3]) == "Майстер-бібліотекар"
+    assert (lib[0x190C4], lib[0x190C5], lib[0x190C8] & 0x7F, lib[0x190C9] & 0x7F) == (7, 19, 4, 10)
