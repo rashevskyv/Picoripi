@@ -1,8 +1,8 @@
 """Settings dialog widgets: colour picker button, tag display."""
 # /home/runner/work/RAG_project/RAG_project/ui/settings_dialog.py
-from PyQt6.QtWidgets import QWidget, QHBoxLayout, QLineEdit, QColorDialog, QPushButton
+from PyQt6.QtWidgets import QWidget, QHBoxLayout, QLineEdit, QColorDialog, QPushButton, QTabWidget
 from PyQt6.QtGui import QColor
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 from core.i18n import tr
 
 class ColorPickerButton(QPushButton):
@@ -108,3 +108,9 @@ class TagDisplayWidget(QWidget):
     def text(self):
         """Text."""
         return self.line_edit.text().strip()
+
+
+def no_scroll_tabs(tabs: QTabWidget) -> None:
+    """Show every tab label in full, so the tab row sets the dialog's minimum width."""
+    tabs.setUsesScrollButtons(False)
+    tabs.setElideMode(Qt.TextElideMode.ElideNone)

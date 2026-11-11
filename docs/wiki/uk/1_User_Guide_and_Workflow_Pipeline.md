@@ -254,7 +254,7 @@ Save · Undo · Redo · Find · Preview · **AI Batch Translation** (відкр�
 
 **AI Translate** і **AI Variation** на цьому тулбарі **немає**. Вони над Editable.
 
-Кожен налаштований інструмент має окрему кнопку на панелі. У **Налаштування → Інструменти** задайте назву, значок і шлях до скрипту. Збережіть (`Ctrl+S`) перед збіркою ROM: інструмент читає файли з диска.
+Кожен налаштований інструмент має окрему кнопку на панелі. У **Налаштування → Проєкт → Інструменти** задайте назву, значок і шлях до скрипту. Або клацніть правою кнопкою на панелі й виберіть **Додати інструмент…**. Збережіть (`Ctrl+S`) перед збіркою ROM: інструмент читає файли з диска.
 
 **AI Chat:** у полі чату Ctrl+Enter надсилає; Enter додає новий рядок.
 
@@ -399,8 +399,7 @@ Yo-kai Watch автоматично знаходить наявні мовні �
 | Вкладка | Вміст |
 |---------|--------|
 | **Global** | Theme (потрібен перезапуск), Active Game Plugin (перезапуск), розміри шрифтів, шлях до Wiimms ISO Tool (`wit.exe`), крапки пробілів, restore session, редактор промпта перед AI, live preview, сканування попереджень у реальному часі, система глосарія, попередження про розмір архіву, затримка auto-sleep |
-| **Інструменти** | Додавайте кнопки скриптів із назвою та значком текстом або емодзі. Виберіть шлях до скрипту або видаліть інструмент. |
-| **Project** | Лише з відкритим проєктом. Підвкладки: File Paths (Directory Mode, Auto-generate translation path, шляхи original/changes/fonts, Reference Translation / ROM Path із меню вибору теки або `.iso`), Display, Rules, Context Tags, Tag Aliases, Font Map, Detection, Auto-fix (**Align sentences to original page layout**, **Prevent adding empty padding lines during pagination**, плюс перемикачі по типах проблем) |
+| **Project** | Лише з відкритим проєктом. Підвкладки: File Paths (Directory Mode, Auto-generate translation path, шляхи original/changes/fonts, Reference Translation / ROM Path із меню вибору теки або `.iso`), Display, Rules, Context Tags, Tag Aliases, Font Map, Detection, Auto-fix (**Align sentences to original page layout**, **Prevent adding empty padding lines during pagination**, плюс перемикачі по типах проблем), Tools (кнопки скриптів на панелі: значок, назва, шлях до скрипту) |
 | **Spelling** | Enable spell checking, мова словника, Manage Dictionaries… |
 | **AI Translation** | Див. [11](11_AI_Translation.md) |
 | **AI Glossary** | Provider, ключ, Use API key from AI Translation, model, chunk size, Parallel Requests, Retry Delay |

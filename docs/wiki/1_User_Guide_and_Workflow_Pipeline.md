@@ -255,7 +255,7 @@ Save · Undo · Redo · Find · Preview · **AI Batch Translation** (opens pipel
 
 **AI Translate** and **AI Variation** are **not** on this toolbar. They sit above Editable.
 
-Each configured tool has its own toolbar button. Set its name, badge and script path in **Settings → Tools**. Save (`Ctrl+S`) before a ROM build; the tool reads files on disk.
+Each configured tool has its own toolbar button. Set its name, badge and script path in **Settings → Project → Tools**, or right-click the toolbar and choose **Add tool…**. Save (`Ctrl+S`) before a ROM build; the tool reads files on disk.
 
 **AI Chat:** in the chat input, Ctrl+Enter sends; Enter adds a new line.
 
@@ -400,8 +400,7 @@ Window title **Settings**. Tabs:
 | Tab | Contents |
 |-----|----------|
 | **Global** | Theme (restart), Active Game Plugin (restart), font sizes, Wiimms ISO Tool (`wit.exe`) path, space dots, restore session, prompt editor before AI, live preview, real-time warning scan, glossary system, archive size warnings, auto-sleep idle delay |
-| **Tools** | Add any number of named script buttons. Set a short text or emoji badge, choose a script path, or remove a tool. |
-| **Project** | Only with a project open. Subtabs: File Paths (Directory Mode, Auto-generate translation path, original/changes/fonts paths, Reference Translation / ROM Path with popup selector for folder or `.iso`), Display, Rules, Context Tags, Tag Aliases, Font Map, Detection, Auto-fix (**Align sentences to original page layout**, **Prevent adding empty padding lines during pagination**, plus per-problem toggles) |
+| **Project** | Only with a project open. Subtabs: File Paths (Directory Mode, Auto-generate translation path, original/changes/fonts paths, Reference Translation / ROM Path with popup selector for folder or `.iso`), Display, Rules, Context Tags, Tag Aliases, Font Map, Detection, Auto-fix (**Align sentences to original page layout**, **Prevent adding empty padding lines during pagination**, plus per-problem toggles), Tools (named script buttons of the toolbar: badge, name, script path) |
 | **Spelling** | Enable spell checking, dictionary language, Manage Dictionaries… |
 | **AI Translation** | See [11](11_AI_Translation.md) |
 | **AI Glossary** | Provider, key, Use API key from AI Translation, model, chunk size, Parallel Requests, Retry Delay |

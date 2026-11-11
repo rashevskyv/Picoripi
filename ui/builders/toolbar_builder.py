@@ -1,5 +1,5 @@
 """Build the main toolbar."""
-from PyQt6.QtWidgets import QToolBar, QStyle, QWidget, QSizePolicy
+from PyQt6.QtWidgets import QMenu, QToolBar, QStyle, QWidget, QSizePolicy
 from PyQt6.QtGui import QAction
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QFont
@@ -17,6 +17,10 @@ class ToolBarBuilder:
         """Create ."""
         self.mw.main_toolbar = QToolBar("Main Toolbar")
         self.mw.addToolBar(self.mw.main_toolbar)
+        # The toolbar's right-click menu adds project tools; it never hides the toolbar.
+        self.mw.main_toolbar.toggleViewAction().setVisible(False)
+        self.mw.main_toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.mw.main_toolbar.customContextMenuRequested.connect(self._show_context_menu)
         self.mw.main_toolbar.setIconSize(QSize(24, 24))
 
         self.mw.open_ai_chat_action = QAction(self.style.standardIcon(QStyle.StandardPixmap.SP_DialogHelpButton), tr('Open AI Chat'), self.mw)
@@ -78,6 +82,21 @@ class ToolBarBuilder:
         self.mw.main_toolbar.addAction(self.mw.build_rom_action)
         self.mw.main_toolbar.addSeparator()
         self.mw.main_toolbar.addAction(self.mw.help_shortcuts_action)
+
+    def _show_context_menu(self, pos):
+        self.context_menu().exec(self.mw.main_toolbar.mapToGlobal(pos))
+
+    def context_menu(self):
+        """Right-click menu of the main toolbar: add a tool to the open project."""
+        menu = QMenu(self.mw.main_toolbar)
+        add = menu.addAction(tr('Add tool…'))
+        manager = getattr(self.mw, 'project_manager', None)
+        add.setEnabled(getattr(manager, 'project', None) is not None)
+        if not add.isEnabled():
+            add.setToolTip(tr('Tools belong to a project. Open a project first.'))
+            menu.setToolTipsVisible(True)
+        add.triggered.connect(lambda: self.mw.actions.open_settings_dialog(add_tool=True))
+        return menu
 
     def refresh_external_tool_actions(self):
         """Replace custom script actions with the currently saved tool list."""

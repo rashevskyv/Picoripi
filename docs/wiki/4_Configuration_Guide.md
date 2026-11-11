@@ -42,8 +42,9 @@ This page is the map of **Settings** (`Ctrl+P`). It lists every tab, each contro
 
 ## Tools
 
-Add, edit or remove script buttons shown on the main toolbar. Each row has a badge, a name and a script path. Badges support short text and emoji. An empty list is allowed. Changes stay in the global `settings.json` file and apply after **OK**.
+**Project → Tools** (only with a project open). Add, edit or remove script buttons shown on the main toolbar. Each row has a badge, a name and a script path. Badges support short text and emoji. An empty list is allowed. The tools belong to the open project: they are saved with the project and apply after **OK**.
 
+- Right-click the main toolbar and choose **Add tool…** to open this tab with a new empty row.
 - **+ Add tool** adds a row. Enter a name and paste a path, or select the script with **Browse**.
 - Click the row's icon to open **Edit Tool Icon**. Enter up to eight Unicode characters (a combined emoji can use several) and check the preview. Examples: `B1`, `▶️`, `🔧`.
 - **Remove** deletes the row. **Cancel** discards edits. **OK** refreshes the toolbar without a restart.

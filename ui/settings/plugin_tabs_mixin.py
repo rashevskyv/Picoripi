@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (
 )
 from utils.logging_utils import log_debug
 from components.labeled_spinbox import LabeledSpinBox
-from .settings_widgets import ColorPickerButton
+from .settings_widgets import ColorPickerButton, no_scroll_tabs
 from core.i18n import tr
 
 
@@ -21,6 +21,7 @@ class PluginTabsMixin:
         """Setup plugin tab."""
         plugin_layout = QVBoxLayout(self.plugin_tab)
         self.plugin_tabs = QTabWidget(self.plugin_tab)
+        no_scroll_tabs(self.plugin_tabs)
         plugin_layout.addWidget(self.plugin_tabs)
         self.rebuild_plugin_tabs()
 
@@ -46,6 +47,7 @@ class PluginTabsMixin:
         self.plugin_tabs.addTab(font_map_tab, tr('Font Map'))
         self.plugin_tabs.addTab(detection_tab, tr('Detection'))
         self.plugin_tabs.addTab(autofix_tab, tr('Auto-fix'))
+        self.plugin_tabs.addTab(self.tools_tab, tr('Tools'))
 
         self._setup_paths_subtab(paths_tab)
         self._setup_display_subtab(display_tab)

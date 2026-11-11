@@ -217,3 +217,30 @@ def test_image_ai_agent_preset_fills_the_command(fake_main_window, qtbot):
     dialog.image_ai_agent.preset.activated.emit(codex)
     saved = dialog.get_settings()["image_ai"]
     assert (saved["provider"], saved["command"]) == ("command", image_ai.AGENT_PRESETS["codex"])
+
+
+def test_settings_dialog_fits_every_tab_and_hosts_tools_under_project(fake_main_window, qtbot):
+    """Tools live in Project → Tools; tab rows never scroll; browse buttons are not clipped."""
+    from PyQt6.QtWidgets import QPushButton
+
+    dialog = SettingsDialog(fake_main_window)
+    qtbot.addWidget(dialog)
+
+    top_tabs = [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]
+    assert "Tools" not in top_tabs
+    assert dialog.plugin_tabs.indexOf(dialog.tools_tab) >= 0
+    for tabs in (dialog.tabs, dialog.plugin_tabs):
+        assert not tabs.usesScrollButtons()
+    assert dialog.minimumSizeHint().width() >= dialog.plugin_tabs.tabBar().sizeHint().width()
+    assert dialog.minimumSizeHint().width() >= dialog.tabs.tabBar().sizeHint().width()
+    dialog.show()
+    assert dialog.minimumWidth() >= dialog.tabs.tabBar().sizeHint().width()
+
+    browse = dialog.wit_tool_selector.findChild(QPushButton)
+    assert browse.text() == "Browse…"
+    assert browse.width() >= browse.sizeHint().width()
+
+    dialog.start_new_tool()
+    assert dialog.tabs.currentWidget() is dialog.plugin_tab
+    assert dialog.plugin_tabs.currentWidget() is dialog.tools_tab
+    assert len(dialog.tool_rows) == 1

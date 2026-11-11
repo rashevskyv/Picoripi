@@ -9,6 +9,7 @@ from .settings.path_picker_mixin import SettingsPathPickerMixin
 from .settings.load_save_mixin import SettingsLoadSaveMixin
 from .settings.provider_mixin import SettingsProviderMixin
 from .settings.provider_worker import ProviderTestWorker
+from .settings.settings_widgets import no_scroll_tabs
 from core.i18n import tr
 
 __all__ = ["SettingsDialog", "ProviderTestWorker"]
@@ -28,7 +29,6 @@ class SettingsDialog(
         self.mw = main_window
         self.setWindowTitle(tr('Settings'))
         initial_width = getattr(self.mw, 'settings_window_width', 800)
-        self.setMinimumWidth(800)
         self.resize(initial_width, self.height())
         
         
@@ -57,6 +57,7 @@ class SettingsDialog(
         main_layout = QVBoxLayout(self)
         
         self.tabs = QTabWidget(self)
+        no_scroll_tabs(self.tabs)
         main_layout.addWidget(self.tabs)
         
         self.general_tab = QWidget()
@@ -82,7 +83,6 @@ class SettingsDialog(
         self.tabs.addTab(self.logging_tab, tr('Logging'))
         self.tabs.addTab(self.companion_tab, tr('Companion'))
         self.tabs.addTab(self.console_keys_tab, tr('Console keys'))
-        self.tabs.addTab(self.tools_tab, tr('Tools'))
         
         self.setup_general_tab()
         self.setup_plugin_tab()
@@ -104,3 +104,9 @@ class SettingsDialog(
 
         self.load_initial_settings()
 
+    def start_new_tool(self):
+        """Open Project → Tools with a new empty tool row, the name field focused."""
+        self.tabs.setCurrentWidget(self.plugin_tab)
+        self.plugin_tabs.setCurrentWidget(self.tools_tab)
+        self.add_tool_button.click()
+        self.tool_rows[-1][2].setFocus()

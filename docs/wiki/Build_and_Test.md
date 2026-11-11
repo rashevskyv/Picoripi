@@ -119,7 +119,7 @@ The **Build ROM** button on the toolbar builds the open project with its game pl
 
 ## Run External Script
 
-The configured tool buttons at the right end of the toolbar start your own scripts. Add a name, badge and path in **Settings → Tools**. **Build ROM** builds the current project; custom tool buttons run their own configured paths.
+The configured tool buttons at the right end of the toolbar start your own scripts. Add a name, badge and path in **Settings → Project → Tools** (or right-click the toolbar → **Add tool…**). **Build ROM** builds the current project; custom tool buttons run their own configured paths.
 
 ## How to test per platform
 

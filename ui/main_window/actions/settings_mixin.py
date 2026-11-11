@@ -31,8 +31,8 @@ def _minutes(seconds: float) -> str:
 class MainWindowSettingsActionsMixin:
     """Settings / save / revert / undo / tag-mapping / width actions."""
 
-    def open_settings_dialog(self):
-        """Open settings dialog."""
+    def open_settings_dialog(self, add_tool=False):
+        """Open settings dialog; ``add_tool`` opens it on a new row in Project → Tools."""
         log_info("Opening settings dialog...")
         
         # Save current rules values to compare later
@@ -50,6 +50,8 @@ class MainWindowSettingsActionsMixin:
             old_window_layouts = copy.deepcopy(safe_call(rules, 'get_window_layouts_document'))
         
         dialog = SettingsDialog(self.mw)
+        if add_tool:
+            dialog.start_new_tool()
         
         if not dialog.exec():
             log_info("Settings dialog cancelled.")
@@ -645,7 +647,7 @@ class MainWindowSettingsActionsMixin:
             QMessageBox.warning(
                 self.mw,
                 tr('Run External Tool/Script'),
-                tr('No script or tool path configured.\n\nPlease go to Settings → Tools and set the path.')
+                tr('No script or tool path configured.\n\nPlease go to Settings → Project → Tools and set the path.')
             )
             return
         controller = getattr(self.mw, "script_launch_controller", None)

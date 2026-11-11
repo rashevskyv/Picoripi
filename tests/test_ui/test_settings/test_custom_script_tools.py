@@ -312,3 +312,28 @@ def test_toolbar_build_shows_saved_tools_at_startup(qapp):
     texts = [a.text() for a in mw.main_toolbar.actions()]
     assert texts.index("Saved tool") < texts.index(mw.build_rom_action.text())
     assert mw.run_external_script_action is mw.external_tool_actions[0]
+
+
+def test_toolbar_right_click_offers_add_tool_and_no_hide_toggle(qapp):
+    mw = QMainWindow()
+    for name in ("save", "undo_typing", "redo_typing", "find", "toggle_preview",
+                 "bfn_editor", "recalculate_widths", "open_settings", "help_shortcuts"):
+        setattr(mw, f"{name}_action", QAction(name, mw))
+    mw.external_tools = []
+    opened = []
+    mw.actions = SimpleNamespace(run_external_script=lambda index: None,
+                                 open_settings_dialog=lambda **kwargs: opened.append(kwargs))
+    mw.project_manager = SimpleNamespace(project=None)
+    builder = ToolBarBuilder(mw)
+    builder.build()
+
+    assert not mw.main_toolbar.toggleViewAction().isVisible()
+    closed = builder.context_menu().actions()
+    assert [a.text() for a in closed] == ["Add tool…"]
+    assert not closed[0].isEnabled()
+
+    mw.project_manager.project = object()
+    add = builder.context_menu().actions()[0]
+    assert add.isEnabled()
+    add.trigger()
+    assert opened == [{"add_tool": True}]

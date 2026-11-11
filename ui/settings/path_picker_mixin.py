@@ -16,11 +16,10 @@ class SettingsPathPickerMixin:
         
         layout.addWidget(line_edit)
         
-        browse_button = QPushButton(tr('...'))
+        browse_button = QPushButton(tr('Browse…'))
         browse_button.setToolTip(
             tr('<b>Browse</b><br>Click — pick a script or executable (.bat, .cmd, .exe, .py, .sh).<br>You can also type or paste a path into the field on the left.')
         )
-        browse_button.setFixedSize(24, 24)
         browse_button.clicked.connect(lambda: self._browse_for_script(line_edit))
         layout.addWidget(browse_button)
         
@@ -48,11 +47,10 @@ class SettingsPathPickerMixin:
         
         layout.addWidget(line_edit)
         
-        browse_button = QPushButton(tr('...'))
+        browse_button = QPushButton(tr('Browse…'))
         browse_button.setToolTip(
             tr('<b>Browse</b><br>Click — pick a game data file (.json, .arc, .rarc, .bfn, .bmg).<br>With Directory Mode ticked it asks for a folder instead.<br>You can also type or paste a path into the field on the left.')
         )
-        browse_button.setFixedSize(24, 24)
         browse_button.clicked.connect(lambda: self._browse_for_file(line_edit))
         layout.addWidget(browse_button)
         
@@ -86,11 +84,10 @@ class SettingsPathPickerMixin:
         
         layout.addWidget(line_edit)
         
-        browse_button = QPushButton(tr('...'))
+        browse_button = QPushButton(tr('Browse…'))
         browse_button.setToolTip(
             tr('<b>Browse</b><br>Click — pick a folder.<br>You can also type or paste a path into the field on the left.')
         )
-        browse_button.setFixedSize(24, 24)
         browse_button.clicked.connect(lambda: self._browse_for_directory(line_edit))
         layout.addWidget(browse_button)
         
@@ -121,11 +118,10 @@ class SettingsPathPickerMixin:
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(line_edit)
 
-        browse_button = QPushButton(tr('...'))
+        browse_button = QPushButton(tr('Browse…'))
         browse_button.setToolTip(
             tr('<b>Browse</b><br>Click — pick a reference translation folder or game ISO image.<br>You can also type or paste a path into the field on the left.')
         )
-        browse_button.setFixedSize(24, 24)
         browse_button.clicked.connect(lambda: self._browse_for_reference(line_edit, browse_button))
         layout.addWidget(browse_button)
         return widget
@@ -170,10 +166,9 @@ class SettingsPathPickerMixin:
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(line_edit)
 
-        browse_button = QPushButton(tr('...'))
+        browse_button = QPushButton(tr('Browse…'))
         if tooltip:
             browse_button.setToolTip(tooltip)
-        browse_button.setFixedSize(24, 24)
         browse_button.clicked.connect(lambda: self._browse_for_single_file(line_edit, title, filter_str))
         layout.addWidget(browse_button)
         return widget
