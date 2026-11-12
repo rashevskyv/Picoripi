@@ -9,8 +9,6 @@ from utils.logging_utils import log_info, log_error
 from core.plugin_call import safe_call
 from ui.settings_dialog import SettingsDialog
 from core.i18n import tr
-from core.project_library import publish
-from dialogs.publish_dialog import PublishDialog
 
 
 def _detection_settings_changed(previous, current, problem_ids):
@@ -496,26 +494,14 @@ class MainWindowSettingsActionsMixin:
             self.mw.statusBar.showMessage(tr('A build is already running.'), 3000)
             return
 
-        def begin(publish_description=None):
-            self._build_run = {'project': project_file, 'targets': list(targets), 'index': 0, 'built': [],
-                               'lines': [], 'failed': False, 'publish': publish_description}
-            self._build_dialog = self._build_progress_dialog(title, self._cancel_build)
-            self.mw.statusBar.showMessage(tr('Building...'))
-            self._start_build_target()
-
         def start(success=True):
             if success is False:
                 return
-            publishing = [t['label'] for t in targets if publish.spec_of(t)]
-            if not publishing:
-                begin()
-                return
-            # A target that publishes: ask first (publish or not, what is new), without blocking the window.
-            dialog = PublishDialog(self.mw, publishing)
-            dialog.accepted.connect(lambda: begin(dialog.publish_description()))
-            dialog.finished.connect(dialog.deleteLater)
-            self._publish_dialog = dialog
-            dialog.open()
+            self._build_run = {'project': project_file, 'targets': list(targets), 'index': 0, 'built': [],
+                               'lines': [], 'failed': False}
+            self._build_dialog = self._build_progress_dialog(title, self._cancel_build)
+            self.mw.statusBar.showMessage(tr('Building...'))
+            self._start_build_target()
 
         if getattr(self.mw.data_store, 'unsaved_changes', False):
             self.mw.app_action_handler.save_data_action(ask_confirmation=False, on_finished_callback=start)
@@ -528,10 +514,9 @@ class MainWindowSettingsActionsMixin:
         from ui.project_manager.tasks import ActionJob
         run = self._build_run
         target = run['targets'][run['index']]
-        job = ActionJob(run['project'], target['id'], default_load_rules, publish_description=run.get('publish'))
+        job = ActionJob(run['project'], target['id'], default_load_rules)
         self._build_job = job
         job.progress.connect(self._build_progress)
-        job.published.connect(lambda text: self._build_run['lines'].append(text))
         job.done.connect(self._build_done)
         job.failed.connect(self._build_failed)
         job.cancelled.connect(lambda: self._build_ended(tr('Build cancelled'), self._build_summary(), False))
@@ -576,40 +561,36 @@ class MainWindowSettingsActionsMixin:
             self._build_ended(self._build_summary(), '', False)
 
     def _build_progress_dialog(self, title, on_cancel):
-        """A fixed-size progress window for the build; Cancel calls ``on_cancel``."""
-        from PyQt6.QtWidgets import QProgressDialog
-        dialog = QProgressDialog(tr('Building...'), tr('Cancel'), 0, 100, self.mw)
-        dialog.setWindowTitle(title)
-        dialog.setAutoClose(False)
-        dialog.setAutoReset(False)
-        dialog.setMinimumDuration(0)
-        dialog.canceled.connect(on_cancel)
+        """The fixed-size build window: target, step, bar and time on their own lines; Cancel calls ``on_cancel``."""
+        from dialogs.build_run_dialog import BuildRunDialog
+        dialog = BuildRunDialog(self.mw, title)
+        dialog.cancel_requested.connect(on_cancel)
         self._build_started = time.monotonic()
-        hint = dialog.sizeHint()
-        dialog.setFixedSize(max(460, hint.width()), hint.height())
         dialog.show()
         return dialog
 
     def _build_progress(self, percent, text):
         percent = max(0, min(100, int(percent)))
         run = getattr(self, '_build_run', None)
-        if run and len(run['targets']) > 1:
-            # One bar for the run: each target takes its share; the step text names the target.
+        target = ''
+        if run:
             count, index = len(run['targets']), run['index']
-            text = f"{run['targets'][index]['label']} ({index + 1}/{count}): {text or tr('Building...')}"
-            percent = (index * 100 + percent) // count
+            target = run['targets'][index]['label']
+            if count > 1:
+                # One bar for the run: each target takes its share.
+                target = f"{index + 1} / {count} · {target}"
+                percent = (index * 100 + percent) // count
         now = time.monotonic()
         passed = now - getattr(self, '_build_started', now)
         if 0 < percent < 100:
             timing = tr('{0} passed, about {1} left', _minutes(passed), _minutes(passed * (100 - percent) / percent))
         else:
             timing = tr('{0} passed', _minutes(passed))
-        label = f"{text or tr('Building...')} · {timing}"
-        self.mw.statusBar.showMessage(f"{label} ({percent} %)")
+        step = text or tr('Building...')
+        self.mw.statusBar.showMessage(f"{step} · {timing} ({percent} %)")
         dialog = getattr(self, '_build_dialog', None)
         if dialog is not None:
-            dialog.setLabelText(label)
-            dialog.setValue(percent)
+            dialog.show_state(target, step, percent, timing)
 
     def _build_done(self, path):
         from core.project_library import build
@@ -627,7 +608,7 @@ class MainWindowSettingsActionsMixin:
         dialog = getattr(self, '_build_dialog', None)
         self._build_dialog = None
         if dialog is not None:
-            dialog.canceled.disconnect()
+            dialog.blockSignals(True)
             dialog.close()
             dialog.deleteLater()
         self.mw.statusBar.showMessage(text.split('\n')[0], 5000)
