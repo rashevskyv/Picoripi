@@ -15,7 +15,11 @@ Records built here:
 - the Ukrainian 8 x 8 cells of the screen's own font sheet (VRAM 896,0: 16 x 16 cells; a second copy at y 256).
   Its cells 0x60..0xDF are the kana rows, which no English text of the screen uses; ``ps1_text.SEL_CODE`` writes the
   hint lines with these codes, and the cells are drawn here in the stock 8 x 8 style (``ps1_text.DRAWN``; Latin
-  look-alikes are written with the sheet's own Latin cell, so the file carries no stock pixel);
+  look-alikes are written with the sheet's own Latin cell, so the file carries no stock pixel). A line too
+  long for the window at a letter a cell (``ps1_text.SEL_TIGHT``) is drawn whole at a 7 px letter pitch across
+  spare cells of the same rows;
+- the small "Name :" / "Place :" art of the same screen (``NAME_PLACE``) as «Ім'я :» / «Місце :», from
+  ``labels/name_place.png`` (hand-set pixels in the stock levels, the two colons on their stock texels);
 - the gothic letter cells (``GOTHIC_PAGE``, both hashes 0: the port writes them from its gothic word hook);
 - the two HUD plates in both their VRAM copies (``hud_plates``), hashed against a gameplay dump;
 - the prologue banner ``Final Stage : "Bloodlines"`` (``BANNER``: texture page 17, a 16-level anti-aliased
@@ -88,6 +92,8 @@ STRIP_INK = 224  # the widest stock name (Underground Caverns)
 ZONE_FACE = (26, 27)  # point size, baseline row: capitals on rows 9..26 as in the stock names
 NOTE_FACE = (17, 15)  # the stock notice keeps rows 1..20
 IMAGE_BASE = 0x82000000
+# The file select's small "Name :" / "Place :" art (halfword x, row y, halfwords wide, rows), the colons kept.
+NAME_PLACE = (800, 240, 20, 13)
 LABELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "labels")
 # The 8-row cells of the marked letters (the 11-row latin1 cells keep the marks above the body).
 SEL_DRAWN = {
@@ -372,19 +378,47 @@ def gothic_sheet(image, letters: str = GOTHIC_DRAWN):
     return out
 
 
+# The look-alike letters of the ``ps1_text.SEL_TIGHT`` lines, drawn like the sheet's Latin cells.
+SEL_ALIKE = {
+    "а": ["........", "........", "..###...", ".....#..", "..####..", ".#...#..", "..#####.", "........"],
+    "е": ["........", "........", "..####..", ".#....#.", ".######.", ".#......", "..####..", "........"],
+    "о": ["........", "........", "..####..", ".#....#.", ".#....#.", ".#....#.", "..####..", "........"],
+    "р": ["........", "........", ".#.###..", ".##...#.", ".##...#.", ".#.###..", ".#......", ".#......"],
+    "у": ["........", "........", ".#....#.", ".#....#.", ".#...##.", "..###.#.", "......#.", "..####.."],
+}
+
+
+def _sel_art(ch: str) -> List[List[int]]:
+    """A letter's 8 x 8 cell."""
+    art = [[SHEET_INK if p == "#" else 0 for p in row]
+           for row in SEL_DRAWN.get(ch) or SEL_ALIKE.get(ch) or ps1_text.DRAWN[ch]]
+    if len(art) != 8 or any(len(row) != 8 for row in art):
+        raise ValueError(f"sheet cell {ch!r}: not 8 x 8")
+    return art
+
+
 def sel_cells() -> List[List[int]]:
-    """The nibbles of cell rows 6..10 (40 rows of 128 texels): the drawn Ukrainian cells at their SEL codes, the
-    rest blank (look-alikes are written with the Latin cell; the file carries no stock pixel)."""
+    """The nibbles of cell rows 6..10 (40 rows of 128 texels): the drawn Ukrainian cells at their SEL codes
+    (look-alikes are written with the Latin cell and stay blank), then the ``ps1_text.SEL_TIGHT`` lines, each
+    drawn at its tight pitch across its spare cells."""
     rows = [[0] * 128 for _ in range(SEL_ROWS * 8)]
-    for ch, code in ps1_text.SEL_CODE.items():
-        if ch in ps1_text.HOMOGLYPHS:
-            continue
-        art = [[SHEET_INK if p == "#" else 0 for p in row] for row in SEL_DRAWN.get(ch, ps1_text.DRAWN[ch])]
-        if len(art) != 8 or any(len(row) != 8 for row in art):
-            raise ValueError(f"sheet cell {ch!r}: not 8 x 8")
+
+    def put(code: int, art: List[List[int]]) -> None:
         cell = code - SEL_FIRST_ROW * 16
         for y, row in enumerate(art):
             rows[(cell // 16) * 8 + y][(cell % 16) * 8:(cell % 16) * 8 + 8] = row
+
+    for ch, code in ps1_text.SEL_CODE.items():
+        if ch not in ps1_text.HOMOGLYPHS:
+            put(code, _sel_art(ch))
+    for line, (codes, xs) in ps1_text.sel_tight().items():
+        strip = [[0] * (len(codes) * 8) for _ in range(8)]
+        for ch, x in zip(line, xs):
+            if ch != " ":
+                for y, row in enumerate(_sel_art(ch)):
+                    strip[y][x:x + 8] = [a or b for a, b in zip(strip[y][x:x + 8], row)]
+        for k, code in enumerate(codes):
+            put(code, [row[k * 8:k * 8 + 8] for row in strip])
     return rows
 
 
@@ -409,6 +443,9 @@ def records(vram: bytes, labels_dir: str = LABELS_DIR, hud_vram: bytes = b"", im
            if y % CELL in (0, CELL - 1) or x % CELL in (0, CELL - 1)):
         raise ValueError("gothic.png: ink on a cell border")
     out.append(("gothic", GOTHIC_X, GOTHIC_Y, LABEL_W, LABEL_H, gothic, []))
+    x, y, w, h = NAME_PLACE
+    out.append(("name_place", x, y, w, h, label_nibbles(os.path.join(labels_dir, "name_place.png"), w, h),
+                stock_rows(vram, x, y, w, h)))
     for y in (hud_plates.RICHTER_Y, hud_plates.PAUSE_Y):
         for x in hud_plates.PAGES:
             stock = stock_rows(hud_vram or vram, x, y, hud_plates.W // 4, hud_plates.H)

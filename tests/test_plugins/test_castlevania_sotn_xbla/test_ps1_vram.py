@@ -32,7 +32,7 @@ def test_build_hashes_the_stock_and_carries_only_new_pixels():
     recs = V.parse(data)
     assert [(x, y, w, h) for x, y, w, h, *_ in recs] == [
         (768, 128, 32, 32), (768, 160, 32, 32), (768, 192, 32, 32), (768, 224, 32, 32), (800, 144, 32, 32),
-        (896, 48, 32, 40), (896, 304, 32, 40), (832, 256, 32, 32),
+        (896, 48, 32, 40), (896, 304, 32, 40), (832, 256, 32, 32), (800, 240, 20, 13),
         (976, 300, 16, 16), (720, 300, 16, 16), (976, 324, 16, 16), (720, 324, 16, 16), (68, 257, 24, 30)]
     for x, y, w, h, first, whole, body in recs:
         stock = V.stock_rows(vram, x, y, w, h)
@@ -174,3 +174,24 @@ def test_real_image_gives_one_record_a_zone_name_hashed_against_the_stock_graphi
     assert rows[0] == V.pack([stock[9 * width:10 * width]]) and any(rows[0])  # the first row holds ink: a cheap hash
     data = V.build(fake_vram(), hud_vram=fake_vram(), image=image)
     assert len(V.parse(data)) == len(V.records(fake_vram(), hud_vram=fake_vram())) + 14
+
+
+def test_a_tight_line_is_one_picture_across_its_spare_cells():
+    sheet = V.sel_cells()
+    codes, xs = ps1_text.sel_tight()["чорного мармуру"]
+    strip = [[n for code in codes for n in sheet[(code // 16 - V.SEL_FIRST_ROW) * 8 + y][(code % 16) * 8:][:8]]
+             for y in range(8)]
+    drawn = ps1_text.DRAWN["ч"]
+    for ch, x in ((drawn, xs[0]), (V.SEL_ALIKE["у"], xs[-1])):  # the first and the last letter, at their pitch
+        assert [[bool(n) for n in row[x:x + 8]] for row in strip] == [[p == "#" for p in row] for row in ch]
+    columns = [any(row[x] for row in strip) for x in range(len(strip[0]))]
+    assert not any(columns[7 * 7:7 * 7 + 5 + 1]) and len(columns) == 104  # the space; 13 of the window's 14 cells
+
+
+def test_the_name_and_place_art_keeps_the_stock_levels_and_the_colon_columns():
+    x, y, w, h = V.NAME_PLACE
+    art = V.label_nibbles(os.path.join(V.LABELS_DIR, "name_place.png"), w, h)
+    assert max(n for row in art for n in row) == 5  # the stock art's brightest level
+    for first in (33, 73):  # the colons: two dots on their stock texels, a blank column on each side
+        assert not any(row[first - 1] or row[first + 4] for row in art)
+        assert [any(row[first:first + 4]) for row in art] == [True] * 4 + [False] * 5 + [True] * 4

@@ -47,7 +47,7 @@ import re
 import struct
 import sys
 import zipfile
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from plugins.castlevania_sotn import script as ps1_script
 from plugins.castlevania_sotn_xbla import bios_font
@@ -108,6 +108,23 @@ STATUS_LABELS = 0x82D3DE60
 STATUS_RAW = ((0x821FF4DC, bytes.fromhex("84408453844B84488456")),
               (0x821FF4D4, bytes.fromhex("000102FF")),
               (0x821FF4CC, bytes.fromhex("030004FF")))
+# The save point's "Data saved." (sub_822465E0 names the string by address; 16 bytes in place, two a Cyrillic
+# letter). «Збережено．» fits with е, р, о as one-byte ASCII letters, which the routine draws with the full-width
+# Latin glyphs e, p, o: those three glyphs (address, letter) take the Ukrainian letters' design, so the word is
+# one face. The full «Дані збережено．» needs the port to replace the string by its address.
+SAVED = (0x821FEC80, 16, "Збережено．")
+SAVED_ALIKE = {"е": ("e", 0x82E07662), "р": ("p", 0x82E077AC), "о": ("o", 0x82E0778E)}
+
+
+def saved_raws() -> List[Tuple[int, bytes]]:
+    address, room, text = SAVED
+    data = b"".join(SAVED_ALIKE[ch][0].encode() if ch in SAVED_ALIKE else ch.encode("cp932") for ch in text)
+    if len(data) >= room:
+        raise ValueError(f"{text!r}: {len(data)} bytes, the string has {room - 1}")
+    glyphs = [(at, bios_font.pack(bios_font.bits(bios_font.DESIGN[ch]))) for ch, (_, at) in SAVED_ALIKE.items()]
+    return [(address, data.ljust(room, b"\0")), *glyphs]
+
+
 SCRIPT_RANGE = (0x82C00000, 0x82E00000)
 LATIN1_BLOCK = bios_font.LATIN1_BLOCK  # 128 glyphs of 16x18, 36 bytes each (codes 0x8600..0x867F)
 
@@ -122,6 +139,10 @@ UA_CODE = {ch: 0x80 + i for i, ch in enumerate(UA_CELLS)}
 # The file select screen's own sheet: the Ukrainian letters in its kana cells (rows 6.. of 16 cells).
 SEL_CODE = {ch: 0x60 + i for i, ch in enumerate(UA_CELLS)}
 SEL_CHAR = {code: ch for ch, code in SEL_CODE.items()}
+# Lines too long for the file select window (14 cells) at a letter a cell: ps1_vram draws each as one picture at a
+# 7 px letter pitch over spare cells of the sheet, and the whole line encodes as those cells.
+SEL_TIGHT = ("Галерея", "чорного мармуру")
+SEL_PITCH, SEL_SPACE = 7, 5
 # cstr: Ukrainian-only letters in the Latin-1 block's unused cells; the rest is Shift-JIS Cyrillic.
 CSTR_PRIVATE = {ch: i for i, ch in enumerate(bios_font.PRIVATE)}
 CSTR_LATIN = {"ʼ": "’"}
@@ -258,7 +279,24 @@ def decode_sel(data: bytes) -> str:
     return "".join(out)
 
 
+def sel_tight() -> Dict[str, Tuple[List[int], List[int]]]:
+    """Each ``SEL_TIGHT`` line: its cell codes and the x of every character. The spare cells are the sheet's
+    codes after the alphabet, then the look-alikes' unused ones from the last."""
+    spare = [0x60 + i for i in range(len(UA_CELLS), 80)]
+    spare += [SEL_CODE[ch] for ch in reversed(UA_CELLS) if ch in HOMOGLYPHS]
+    out = {}
+    for line in SEL_TIGHT:
+        xs = [0]
+        for ch in line:
+            xs.append(xs[-1] + (SEL_SPACE if ch == " " else SEL_PITCH))
+        cells = (xs[-1] + 8) // 8  # the last letter's ink ends one column after its pitch
+        out[line], spare = (spare[:cells], xs[:-1]), spare[cells:]
+    return out
+
+
 def encode_sel(text: str) -> bytes:
+    if text in SEL_TIGHT:
+        return bytes(sel_tight()[text][0])
     out = bytearray()
     for i, part in enumerate(TAG_RE.split(text)):
         if i % 2:  # a {XX ..} tag
@@ -769,6 +807,7 @@ def build_patch(doc: dict) -> bytes:
     raws.append((bios_font.CYRILLIC_GLYPHS, glyphs[:bios_font.CYRILLIC_BYTES]))
     raws.append((LATIN1_BLOCK, glyphs[bios_font.CYRILLIC_BYTES:]))
     raws.extend(STATUS_RAW)
+    raws.extend(saved_raws())
     address, word = NAME_ENTRY_DELETE
     if len(encode_sel(word)) > 6:
         raise ValueError(f"name entry: {word!r} does not fit the six cells of Delete")

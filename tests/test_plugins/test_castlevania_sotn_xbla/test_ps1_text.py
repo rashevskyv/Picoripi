@@ -33,7 +33,7 @@ def test_speaker_names_are_one_sheet_cell_a_letter_with_latin_twins():
                                            "slots": [[0x82D56F38, 0x82CD353C], [0x82D56F3C]]}]}
     data = P.build_patch(doc)
     assert data[16:36] == bytes.fromhex("304958974550FF00") + bytes.fromhex("6550418F599041FF00") + bytes(3)
-    assert struct.unpack_from(">I7I", data, 36)[1:] == (0x82D56F38, 0, 0x82CD353C, 0, 0x82D56F3C, 8, 3 + len(P.STATUS_RAW))
+    assert struct.unpack_from(">I7I", data, 36)[1:] == (0x82D56F38, 0, 0x82CD353C, 0, 0x82D56F3C, 8, 3 + len(P.STATUS_RAW) + len(P.saved_raws()))
     with pytest.raises(ValueError):
         P.encode_sel("Ёж")
     assert len(P.SPEAKER_SLOTS) == len(set(P.SPEAKER_SLOTS)) == 13
@@ -89,7 +89,8 @@ def test_build_patch_lays_out_pool_pointers_and_raw_writes():
     assert ptrs == [(0x82E04730, 0), (0x82E04734, 0)]
     at += 4 + 8 * n
     m = struct.unpack_from(">I", data, at)[0]
-    assert m == 3 + len(P.STATUS_RAW)  # the BIOS font's Cyrillic glyphs, the private Latin-1 cells, ATT/DEF, Delete
+    # the BIOS font's Cyrillic glyphs, the private Latin-1 cells, ATT/DEF, the save message, Delete
+    assert m == 3 + len(P.STATUS_RAW) + len(P.saved_raws())
     glyphs = bios_font.asset()
     address, length = struct.unpack_from(">II", data, at + 4)
     assert (address, length) == (bios_font.CYRILLIC_GLYPHS, bios_font.CYRILLIC_BYTES)
@@ -99,7 +100,7 @@ def test_build_patch_lays_out_pool_pointers_and_raw_writes():
     assert (address, length) == (P.LATIN1_BLOCK, 36 * len(P.CSTR_PRIVATE))
     assert data[at + 8:at + 8 + length] == glyphs[bios_font.CYRILLIC_BYTES:]
     at += 8 + length
-    for address, raw in P.STATUS_RAW:  # the status/Equip menu's letter list and ATT/DEF cell indexes, padded to 4
+    for address, raw in [*P.STATUS_RAW, *P.saved_raws()]:  # the letter list and ATT/DEF cell indexes, padded to 4
         assert struct.unpack_from(">II", data, at) == (address, len(raw)) and data[at + 8:at + 8 + len(raw)] == raw
         at += 8 + (len(raw) + 3) // 4 * 4
     assert data[at:] == struct.pack(">II", 0x82211D44, 8) + bytes.fromhex("23974550978BFF00")  # «Стерти» over Delete
@@ -116,7 +117,7 @@ def test_build_patch_places_scripts_in_the_smallest_free_run_of_their_own_scene(
          "slots": [[], []]}]}
     data = P.build_patch(doc)
     assert struct.unpack_from(">II", data, 8) == (1, 0) and struct.unpack_from(">I", data, 16) == (0,)
-    assert struct.unpack_from(">I", data, 20) == (2 + 3 + len(P.STATUS_RAW),)
+    assert struct.unpack_from(">I", data, 20) == (2 + 3 + len(P.STATUS_RAW) + len(P.saved_raws()),)
     assert data[24:36] == struct.pack(">II", 0x82D55E18, 4) + b"Hi\x06\x00"
     assert data[36:48] == struct.pack(">II", 0x82D55DEC, 4) + struct.pack(">I", 0x82D55E18)
     with pytest.raises(ValueError):  # the other scene's run never takes this scene's body
@@ -185,3 +186,25 @@ def test_real_image_unpacks_every_table_byte_exact():
     scripts = [b for b in doc["blocks"] if b["kind"] == "script"]
     assert len(scripts) == 27 and by["script 82D55DEC"]["lines"][0].endswith("in this world!{03 30}{06}")
     assert by["script 82D55DEC"]["ja"][0].endswith("お前の住む世界ではない。{03 3C}{06}")
+
+
+def test_a_tight_file_select_line_takes_spare_sheet_cells_within_the_window():
+    codes, xs = P.sel_tight()["чорного мармуру"]
+    assert len(codes) == 13 and xs[:2] == [0, 7] and xs[8] == 7 * 7 + 5  # 7 px a letter, 5 px the space
+    assert P.encode_sel("чорного мармуру") == bytes(codes) and len(P.encode_sel("Галерея")) == 7
+    used = [c for line_codes, _ in P.sel_tight().values() for c in line_codes]
+    letters = {P.SEL_CODE[ch] for ch in P.UA_CELLS if ch not in P.HOMOGLYPHS}
+    assert len(used) == len(set(used)) and not set(used) & letters and all(0x60 <= c < 0xB0 for c in used)
+    assert P.encode_sel("чорного") == bytes([P.SEL_CODE["ч"], P.CELL_OF["o"], P.CELL_OF["p"], P.SEL_CODE["н"],
+                                              P.CELL_OF["o"], P.SEL_CODE["г"], P.CELL_OF["o"]])
+
+
+def test_the_save_message_fits_its_string_and_its_latin_letters_take_the_ukrainian_design():
+    (address, data), *glyphs = P.saved_raws()
+    assert address == 0x821FEC80 and len(data) == 16 and data.endswith(b"\0")
+    assert data.rstrip(b"\0") == bytes.fromhex("8448 8471 65 70 65 8477 65 847E 6F 8144")  # Збережено．
+    assert [len(g) for _, g in glyphs] == [30, 30, 30]
+    if IMAGE.is_file():
+        image = IMAGE.read_bytes()
+        assert image[address - P.BASE:address - P.BASE + 16] == b"Data saved\x81\x44".ljust(16, b"\0")
+        assert [at for at, _ in glyphs] == [bios_font.glyph_address(image, 0x8220 + ord(c)) for c in "epo"]
