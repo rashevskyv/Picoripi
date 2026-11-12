@@ -807,7 +807,9 @@ def cyrillic_sheet(stock_sheet: bytes, game_font: bytes) -> bytes:
 
 # --- the patch file -----------------------------------------------------------------------------------------
 
-def build_patch(doc: dict) -> bytes:
+def build_patch(doc: dict, scripts_only: bool = False) -> bytes:
+    """The ps1text_<code>.bin patch of ``doc``. ``scripts_only``: the script blocks alone, without the Ukrainian
+    glyphs, labels and messages: a pack of another language (ps1text_en_psp.bin), the rest stays stock."""
     pool = bytearray()
     ptrs: List[Tuple[int, int]] = []
     raws: List[Tuple[int, bytes]] = []
@@ -850,19 +852,14 @@ def build_patch(doc: dict) -> bytes:
             raws.append((at, encode_body(block["lines"], at, group)))
             raws.append((int(block["table"]), struct.pack(">I", at)))
             continue
+        if scripts_only:
+            continue
         end = b"\xff\x00" if kind in CELL_KINDS else b"\0"
         for line, slots in zip(block["lines"], block["slots"]):
             off = put(encode(line) + end)
             ptrs.extend((slot, off) for slot in slots)
-    glyphs = bios_font.asset()
-    raws.append((bios_font.CYRILLIC_GLYPHS, glyphs[:bios_font.CYRILLIC_BYTES]))
-    raws.append((LATIN1_BLOCK, glyphs[bios_font.CYRILLIC_BYTES:]))
-    raws.extend(STATUS_RAW)
-    raws.extend(saved_raws())
-    address, word = NAME_ENTRY_DELETE
-    if len(encode_sel(word)) > 6:
-        raise ValueError(f"name entry: {word!r} does not fit the six cells of Delete")
-    raws.append((address, encode_sel(word) + b"\xff\x00"))
+    if not scripts_only:
+        _ukrainian_raws(raws)
 
     out = bytearray(MAGIC + struct.pack(">II", 1, len(pool)) + pool)
     out += struct.pack(">I", len(ptrs))
@@ -872,6 +869,19 @@ def build_patch(doc: dict) -> bytes:
     for address, data in raws:
         out += struct.pack(">II", address, len(data)) + data + b"\0" * (-len(data) % 4)
     return bytes(out)
+
+
+def _ukrainian_raws(raws: List[Tuple[int, bytes]]) -> None:
+    """The in-place writes every Ukrainian pack carries: BIOS glyphs, ATT/DEF, the save message, Delete."""
+    glyphs = bios_font.asset()
+    raws.append((bios_font.CYRILLIC_GLYPHS, glyphs[:bios_font.CYRILLIC_BYTES]))
+    raws.append((LATIN1_BLOCK, glyphs[bios_font.CYRILLIC_BYTES:]))
+    raws.extend(STATUS_RAW)
+    raws.extend(saved_raws())
+    address, word = NAME_ENTRY_DELETE
+    if len(encode_sel(word)) > 6:
+        raise ValueError(f"name entry: {word!r} does not fit the six cells of Delete")
+    raws.append((address, encode_sel(word) + b"\xff\x00"))
 
 
 FONT_MAGIC = b"SOTNPS1F"

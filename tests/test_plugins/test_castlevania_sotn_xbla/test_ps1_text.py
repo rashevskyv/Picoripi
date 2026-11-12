@@ -123,6 +123,11 @@ def test_build_patch_places_scripts_in_the_smallest_free_run_of_their_own_scene(
     assert data[36:48] == struct.pack(">II", 0x82D55DEC, 4) + struct.pack(">I", 0x82D55E18)
     with pytest.raises(ValueError):  # the other scene's run never takes this scene's body
         P.build_patch({"format": P.FORMAT, "free": [free[0], [0x82D55E18, 0x82D55E1A]], "blocks": doc["blocks"]})
+    # scripts_only (ps1text_en_psp.bin): the same script records, no menu strings and no Ukrainian raws
+    doc["blocks"].append({"name": "relics", "kind": "cstr", "lines": ["Soul"], "slots": [[0x82E04730]]})
+    data = P.build_patch(doc, scripts_only=True)
+    assert data == P.MAGIC + struct.pack(">IIII", 1, 0, 0, 2) + struct.pack(">II", 0x82D55E18, 4) + b"Hi\x06\x00" \
+        + struct.pack(">III", 0x82D55DEC, 4, 0x82D55E18)
 
 
 def test_cyrillic_sheet_copies_homoglyphs_from_the_game_font_and_draws_the_rest():
