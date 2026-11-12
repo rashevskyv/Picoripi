@@ -3,6 +3,7 @@
 The unit tests use synthetic bytes; the real-data test unpacks the decrypted game image (``source/xex_image.bin`` in
 the owner workspace, see ``tests/romhacking_root.py``) and skips when it is missing.
 """
+import re
 import struct
 
 import pytest
@@ -208,3 +209,70 @@ def test_the_save_message_fits_its_string_and_its_latin_letters_take_the_ukraini
         image = IMAGE.read_bytes()
         assert image[address - P.BASE:address - P.BASE + 16] == b"Data saved\x81\x44".ljust(16, b"\0")
         assert [at for at, _ in glyphs] == [bios_font.glyph_address(image, 0x8220 + ord(c)) for c in "epo"]
+
+
+def _script_items(body: bytes):
+    """(kind, bytes) of a script body: "op", "cell" (1A xx), "glyph", "lf"."""
+    i = 0
+    while i < len(body):
+        n = P._op_len(body, i)
+        b = body[i]
+        kind = "lf" if b == P.SCRIPT_LF else "cell" if b == 0x1A else "op" if b < 0x20 else "glyph"
+        yield kind, body[i:i + n]
+        i += n
+
+
+def _typing(body: bytes, cells_wait: bool):
+    """(the ops less the waits that directly pace 1A cells, the ticks the interpreter spends) for a body.
+    sub_82427488: a plain glyph waits the speed of the last 02 n, 03 n waits n, a 1A cell waits nothing
+    (``cells_wait``: count it as a plain glyph, the pace a letter should have)."""
+    ops, ticks, speed, owed = [], 0, 0, 0
+    for kind, data in _script_items(body):
+        if kind == "op" and data[0] == P.SCRIPT_WAIT and owed and data[1] <= owed:
+            owed -= data[1]  # a wait the builder added for the cells before it
+            ticks += data[1] + 1
+            continue
+        if kind == "op":
+            assert not owed, "a 1A letter with no wait before the next op"
+            ops.append(data)
+            if data[0] == P.SCRIPT_SPEED:
+                speed = data[1]
+            if data[0] == P.SCRIPT_WAIT:
+                ticks += data[1] + 1
+        elif kind == "glyph" or (kind == "cell" and cells_wait):
+            ticks += speed + 1
+        elif kind == "cell":
+            owed += speed
+    assert not owed
+    return ops, ticks
+
+
+def test_ukrainian_letters_keep_the_typewriter_pace_of_a_plain_glyph():
+    box = "{05 00 00}{0B}{02 04}Згинь!\n{03 1C}{02 02}Тобі не місце{03 30}{06}"
+    plain, paced = P.encode_script(box), P.encode_body([box], 0)
+    assert plain[4:13] == bytes([2, 4, 0x1A, P.UA_CODE["З"], 0x1A, P.UA_CODE["г"], 0x1A, P.UA_CODE["и"], 0x1A])
+    # З г и н ь: a cell and a wait of the speed each; Т, о, і, е, с are the ASCII twins T, o, i, e, c with no wait
+    assert paced[4:18] == bytes([2, 4, 0x1A, P.UA_CODE["З"], 3, 4, 0x1A, P.UA_CODE["г"], 3, 4, 0x1A, P.UA_CODE["и"], 3, 4])
+    assert b"To" + bytes([0x1A, P.UA_CODE["б"], 3, 2]) + b"i " in paced
+    ops, ticks = _typing(paced, False)
+    assert (ops, ticks) == _typing(plain, True)
+    for group in P.PACE_GROUPS[1:]:  # coarser: fewer waits, the same ops and the same time less a tick a letter
+        coarse = P.encode_body([box], 0, group)
+        assert len(coarse) < len(paced) and _typing(coarse, False)[0] == ops
+    # @u.k counts the stock ops: the close op of box 0 is op 1 and sits after the added wait
+    body = P.encode_body(["{02 03}Ї{06}", "{0F @0.1}{00}"], 0x100)
+    assert body == bytes([2, 3, 0x1A, P.UA_CODE["Ї"], 3, 3, 6, 0x0F, 0, 0, 1, 6, 0])
+
+
+def test_every_stock_dialogue_box_keeps_its_op_sequence_when_its_text_is_ukrainian():
+    if not IMAGE.is_file():
+        pytest.skip(f"no decrypted image at {IMAGE}")
+    scripts = [b for b in P.unpack(str(IMAGE))["blocks"] if b["kind"] == "script"]
+    assert len(scripts) == 27
+    for block in scripts:
+        ua = ["".join(part if i % 2 else "".join("\n" if ch == "\n" else " " if ch == " " else "жо"[k % 2]
+                                                  for k, ch in enumerate(part))
+                      for i, part in enumerate(re.split(r"(\{[^}]*\})", line))) for line in block["lines"]]
+        stock = _typing(P.encode_body(block["lines"], 0), True)
+        for group in (1, 3):
+            assert _typing(P.encode_body(ua, 0, group), False)[0] == stock[0], block["name"]

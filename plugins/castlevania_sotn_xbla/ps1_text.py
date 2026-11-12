@@ -19,6 +19,12 @@ Text kinds and their bytes:
   spell names and descriptions, bestiary entries, the System-menu help lines.
 - ``script``: a cutscene script (ASCII text, ``1A xx`` = ``latin1.bin`` cell ``xx - 0x80``, op codes), one
   text unit per dialogue box; the six-pointer language table of the scene picks the script by language.
+  The interpreter (``sub_82427488``) types a plain glyph and then waits the box's speed (op ``02 n``), but it
+  draws a ``1A xx`` cell and goes straight on to the next byte. A Ukrainian line written only as ``1A xx``
+  cells shows at once, its box closes early and the next one waits empty for the voice. So a built script
+  writes a letter with a Latin twin as the ASCII glyph (the same picture: ``latin1.bin`` cells are composed
+  from that font) and follows the other Ukrainian letters with the wait op ``03 n`` of the same length
+  (``encode_body``); nothing else of a box's op sequence changes.
 - ``sel``: the hint lines of the file select / name entry screen (``Select``, ``Decide``, ...) and the dialogue
   speaker names: ``menu`` bytes, but these drawers show every byte as a cell of the 16 x 16 sheet in the PS1 VRAM
   (no ``01 xx`` escape), so the Ukrainian letters are single bytes 0x60.. (``SEL_CODE``), the kana cells
@@ -158,6 +164,7 @@ PTR_FIELDS = {0x0C: 1, 0x0F: 1, 0x13: 1, 0x0E: 5}
 # 6 = close box, 14 = SWITCH (4 bytes then nibble-pointer words), 26 (0x1A) = accent escape.
 SCRIPT_PARAMS = {op: sum(widths) for op, widths in ps1_script.PARAMS.items()}
 SCRIPT_END, SCRIPT_LF, SCRIPT_CLOSE, SCRIPT_SWITCH = 0, 1, 6, 14
+SCRIPT_SPEED, SCRIPT_WAIT = 2, 3  # ticks after each plain glyph; wait n ticks
 
 
 def _tag(data: bytes, symbols: Optional[dict] = None) -> str:
@@ -196,18 +203,27 @@ def script_symbols(units: List[bytes], base: int) -> dict:
     return symbols
 
 
-def encode_body(units: List[str], base: int) -> bytes:
-    """The script bytes of the boxes at ``base``: ``@u.k`` pointers resolved to their new addresses."""
-    parts = [encode_unit(u) for u in units]
+# How many ``1A xx`` letters share one wait op, finest first: a script takes the first that fits its home.
+PACE_GROUPS = (1, 2, 3, 4, 6, 8, 255)
+
+
+def encode_body(units: List[str], base: int, group: int = 1) -> bytes:
+    """The script bytes of the boxes at ``base``: ``@u.k`` pointers resolved to their new addresses. Ukrainian
+    letters keep the typewriter pace (the module docstring): a wait op after every ``group`` of them."""
+    pace = [None, group, []]
+    parts = []
+    for unit in units:
+        pace[2] = []
+        parts.append((*encode_unit(unit, pace), pace[2]))
     starts, at = [], 0
-    for data, _ in parts:
+    for data, _, _ in parts:
         starts.append(at)
         at += len(data)
     out = bytearray()
-    for data, refs in parts:
+    for data, refs, _ in parts:
         data = bytearray(data)
         for pos, u, k in refs:
-            offsets = _op_offsets(bytes(parts[u][0]))
+            offsets = [o for o in _op_offsets(bytes(parts[u][0])) if o not in parts[u][2]]  # @u.k: the stock ops
             if k >= len(offsets):
                 raise ValueError(f"script pointer @{u}.{k}: box {u} has {len(offsets)} ops")
             struct.pack_into(">I", data, pos, base + starts[u] + offsets[k])
@@ -436,12 +452,30 @@ def encode_script(text: str) -> bytes:
     return encode_unit(text)[0]
 
 
-def encode_unit(text: str) -> Tuple[bytes, List[Tuple[int, int, int]]]:
-    """The bytes of one box and its ``@u.k`` pointer fields as (offset, u, k) (written as zeros)."""
+def encode_unit(text: str, pace: Optional[list] = None) -> Tuple[bytes, List[Tuple[int, int, int]]]:
+    """The bytes of one box and its ``@u.k`` pointer fields as (offset, u, k) (written as zeros). ``pace`` =
+    [the speed of the last ``02 n`` op or None, letters a wait, offsets of the added waits] carries the
+    typewriter pace from box to box:
+    with it a Ukrainian letter with a Latin twin is the ASCII glyph, and every ``pace[1]`` other Ukrainian
+    letters (fewer before an op) are followed by ``03 n`` with their summed speed. Without it (or before any speed op) the
+    letters are bare ``1A xx`` cells."""
     out = bytearray()
     refs = []
+    owed = 0  # ticks of the 1A letters written since the last wait
+
+    def settle() -> None:
+        nonlocal owed
+        if owed:
+            pace[2].append(len(out))
+            out.extend((SCRIPT_WAIT, owed))
+            owed = 0
+
     for i, part in enumerate(TAG_RE.split(text)):
         if i % 2:  # a {XX ..} tag
+            settle()
+            tokens = part.split()
+            if pace is not None and tokens[0] == f"{SCRIPT_SPEED:02X}":
+                pace[0] = int(tokens[1], 16)
             for token in part.split():
                 if token.startswith("@"):
                     u, k = token[1:].split(".")
@@ -451,6 +485,17 @@ def encode_unit(text: str) -> Tuple[bytes, List[Tuple[int, int, int]]]:
                     out.append(int(token, 16))
             continue
         for ch in part:
+            if pace is not None and pace[0] is not None and ch in UA_CODE:
+                if ch in HOMOGLYPHS:
+                    ch = HOMOGLYPHS[ch]
+                else:
+                    if owed + pace[0] > 255 or owed >= pace[0] * pace[1]:
+                        settle()
+                    out += bytes([0x1A, UA_CODE[ch]])
+                    owed += pace[0]
+                    if owed >= pace[0] * pace[1]:
+                        settle()
+                    continue
             if ch == "\n":
                 out.append(SCRIPT_LF)
             elif ch in UA_CODE:
@@ -464,6 +509,7 @@ def encode_unit(text: str) -> Tuple[bytes, List[Tuple[int, int, int]]]:
                     out += ch.encode("cp932")
                 except UnicodeEncodeError:
                     raise ValueError(f"script text: no glyph for {ch!r}") from None
+    settle()
     return bytes(out), refs
 
 
@@ -791,13 +837,18 @@ def build_patch(doc: dict) -> bytes:
         kind = block["kind"]
         encode = CODECS[kind][1]
         if kind == "script":
-            body = encode_body(block["lines"], 0)  # the length first, the home decides the pointers
-            if homes[block["name"]]:
-                at = place(body, homes[block["name"]])
-                raws.append((at, encode_body(block["lines"], at)))
-                raws.append((int(block["table"]), struct.pack(">I", at)))
-            else:
+            runs = homes[block["name"]]
+            if not runs:
                 raise ValueError(f"{block['name']}: no free runs of its own scene (document from an old unpack)")
+            for group in PACE_GROUPS:  # the finest typewriter pace that fits the scene's data
+                try:  # the length first, the home decides the pointers
+                    at = place(encode_body(block["lines"], 0, group), runs)
+                    break
+                except ValueError:
+                    if group == PACE_GROUPS[-1]:
+                        raise
+            raws.append((at, encode_body(block["lines"], at, group)))
+            raws.append((int(block["table"]), struct.pack(">I", at)))
             continue
         end = b"\xff\x00" if kind in CELL_KINDS else b"\0"
         for line, slots in zip(block["lines"], block["slots"]):
