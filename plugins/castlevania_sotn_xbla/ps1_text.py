@@ -84,6 +84,11 @@ SYSTEM_HELP_COUNT = 8
 # Yes, No, Confirm, Error, "matted" (the second line of "Not formatted").
 NAME_ENTRY_LABELS = 0x82D5C5D0
 NAME_ENTRY_LABELS_COUNT = 10
+# The file select's area names under a save (English only): two lines a stage, 0x50 stages, one sheet cell per
+# byte. A stage without a name points both lines at one empty string; five inverted areas share one "Reverse"
+# with the menu words, so each of these slots is its own unit.
+AREA_NAMES = 0x82D5C350
+AREA_NAMES_STAGES = 0x50
 # The dialogue speaker names (English only): each scene overlay keeps a pointer table of its speakers (after a
 # 0x01A101A1 word), 16 tables in all, and the file select keeps one more (Alucard, Maria, Richter). One slot per
 # distinct string, the first three in their first order; ``_pointer_copies`` claims the other 26 slots. The name
@@ -505,6 +510,11 @@ def _name_entry_block(image: Image) -> dict:
                           [NAME_ENTRY_LABELS + 4 * i for i in range(NAME_ENTRY_LABELS_COUNT)])
 
 
+def _area_names_block(image: Image) -> dict:
+    slots = [AREA_NAMES + 4 * i for i in range(AREA_NAMES_STAGES * 2)]
+    return _pointer_block(image, "area names", "sel", [s for s in slots if image.menu_string(image.u32(s))])
+
+
 def _system_help_block(image: Image) -> dict:
     block = _pointer_block(image, "system help", "cstr", [SYSTEM_HELP + 4 * i for i in range(1, SYSTEM_HELP_COUNT)])
     for lang, index in (("fr", 1), ("es", 2), ("it", 3), ("de", 4)):
@@ -577,7 +587,7 @@ def unpack(image_path: str) -> dict:
         _pointer_block(image, "tactics", "menu", [TACTICS + 4 * i for i in range(TACTICS_COUNT)]),
         *_definition_blocks(image),
         *_equip_blocks(image),
-        _system_help_block(image), _name_entry_block(image),
+        _system_help_block(image), _name_entry_block(image), _area_names_block(image),
         _pointer_block(image, "speaker names", "sel", list(SPEAKER_SLOTS)),
         _pointer_block(image, "status labels", "cstr", [STATUS_LABELS, STATUS_LABELS + 4]),
         *scripts,

@@ -175,6 +175,13 @@ def test_real_image_unpacks_every_table_byte_exact():
     assert len(names["slots"][0]) == 4 and 0x82D5C9B4 in names["slots"][0]
     assert [len(s) for s in names["slots"]] == [4, 2, 1, 14, 6, 2, 2, 1, 1, 1, 1, 1, 1]  # the 16 tables + file select
     assert by["status labels"]["lines"] == ["ATT", "DEF"] and 0x82D3DE80 in by["status labels"]["slots"][0]
+    areas = by["area names"]  # the file select: two lines a stage, a unit a slot, the empty lines left out
+    assert areas["kind"] == "sel" and len(areas["lines"]) == 44 and areas["lines"][:2] == ["Marble", "Gallery"]
+    assert areas["slots"][0] == [P.AREA_NAMES] and areas["lines"][-1] == "Entrance"
+    reverse = [slots[0] for line, slots in zip(areas["lines"], areas["slots"]) if line == "Reverse"]
+    assert reverse == [0x82D5C458, 0x82D5C488, 0x82D5C498, 0x82D5C4A0, 0x82D5C4A8]
+    menu_reverse = by["menu words"]["slots"][by["menu words"]["lines"].index("Reverse")]
+    assert not set(reverse) & set(menu_reverse)  # the menu word shares the string, not the area slots
     scripts = [b for b in doc["blocks"] if b["kind"] == "script"]
     assert len(scripts) == 27 and by["script 82D55DEC"]["lines"][0].endswith("in this world!{03 30}{06}")
     assert by["script 82D55DEC"]["ja"][0].endswith("お前の住む世界ではない。{03 3C}{06}")

@@ -4,11 +4,13 @@ import struct
 
 import pytest
 
+import romhacking_root
 from plugins.castlevania_sotn_xbla import hud_plates as P
 from plugins.castlevania_sotn_xbla import ps1_text
 from plugins.castlevania_sotn_xbla import ps1_vram as V
 
 Image = pytest.importorskip("PIL.Image")
+IMAGE = romhacking_root.under(r"Castlevania\Symphony of the Night\Xbox 360\source\xex_image.bin")
 
 
 def fake_vram() -> bytes:
@@ -127,3 +129,48 @@ def test_banner_label_is_a_ramp_inside_the_stock_rectangle():
     assert {n for row in rows for n in row} == set(range(16))
     assert not any(row[0] or row[1] or row[-2] or row[-1] for row in rows)
     assert any(rows[1]) and any(rows[-1]) and not any(rows[0])  # two lines: the first from row 1, the last on the bottom
+
+
+def test_decompress_reads_every_op_of_the_stage_graphic_packer():
+    table = bytes([0x15, 0x23, 0x61, 0, 0, 0, 0, 0])  # dictionary: one 5, two 3s, four zeros
+    stream = bytes.fromhex("17233ab41235c0617890" "01f0")  # ops 1 2 3 4 5 6 7 8 9 0 15
+    out = V.decompress(table + stream, V.IMAGE_BASE, 42)
+    assert out == [7, 3, 3, 0xA, 0xB, 1, 2, 3, 0xC, 0xC, 0xC, 0, 0, 0, 0, 5, 3, 3, 0, 0, 0, 0] + [0] * 20
+    with pytest.raises(ValueError, match="42 texels, expected 40"):
+        V.decompress(table + stream, V.IMAGE_BASE, 40)
+    with pytest.raises(ValueError, match="dictionary byte 00"):
+        V.decompress(table + bytes.fromhex("a0"), V.IMAGE_BASE, 40)
+
+
+def test_zone_labels_are_a_strip_cut_in_two_as_the_stage_draws_it():
+    for code in V.ZONE_NAMES:
+        rows = V.label_nibbles(os.path.join(V.LABELS_DIR, f"zone_{code}.png"), V.ZONE_W, V.ZONE_ROWS)
+        left = [row[:V.STRIP_CUT] for row in rows[:V.STRIP_ROWS]]
+        right = [row[V.STRIP_U:] for row in rows[V.STRIP_V:V.STRIP_V + V.STRIP_ROWS]]
+        assert any(map(any, left)) and any(map(any, right)), code
+        inside = sum(n > 0 for half in (left, right) for row in half for n in row)
+        assert sum(n > 0 for row in rows for n in row) == inside, code  # no ink outside the two halves
+        strip = [a + b for a, b in zip(left, right)]
+        inked = [x for x in range(V.STRIP_W) if any(row[x] for row in strip)]
+        assert 8 <= inked[0] and inked[-1] <= 231 and abs(inked[0] - (V.STRIP_W - 1 - inked[-1])) <= 2, code  # centred
+    note = V.label_nibbles(os.path.join(V.LABELS_DIR, "zone_NO1_elevator.png"), V.ZONE_W, V.ZONE_ROWS)
+    assert any(map(any, note[:22])) and not any(map(any, note[22:]))  # one line in the stock rows
+    assert {n for row in note for n in row} >= {0, 1, 15}  # the dark ring around the ink
+
+
+def test_real_image_gives_one_record_a_zone_name_hashed_against_the_stock_graphic():
+    if not IMAGE.is_file():
+        pytest.skip(f"no decrypted image at {IMAGE}")
+    with open(IMAGE, "rb") as f:
+        image = f.read()
+    recs = V.zone_records(image)
+    assert [r[0] for r in recs] == [f"zone_{code}" for code in (*V.ZONE_NAMES, *V.ZONE_NOTES)] and len(recs) == 14
+    stock = V.decompress(image, V.ZONE_NAMES["CAT"][0])  # "Catacombs": the C from row 9, the b down to row 64 + 26
+    width = V.ZONE_W * 4
+    inked = [r for r in range(V.ZONE_ROWS) if any(stock[r * width:(r + 1) * width])]
+    assert (inked[0], inked[-1]) == (9, 90)
+    name, x, y, w, h, art, rows = next(r for r in recs if r[0] == "zone_CAT")
+    assert (x, y, w, h) == (V.ZONE_X, V.ZONE_Y + 9, V.ZONE_W, len(art)) and len(rows) == h and 9 + h >= 91
+    assert rows[0] == V.pack([stock[9 * width:10 * width]]) and any(rows[0])  # the first row holds ink: a cheap hash
+    data = V.build(fake_vram(), hud_vram=fake_vram(), image=image)
+    assert len(V.parse(data)) == len(V.records(fake_vram(), hud_vram=fake_vram())) + 14
