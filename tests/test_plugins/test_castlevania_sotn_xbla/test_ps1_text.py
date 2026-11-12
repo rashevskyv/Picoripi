@@ -281,3 +281,49 @@ def test_every_stock_dialogue_box_keeps_its_op_sequence_when_its_text_is_ukraini
         stock = _typing(P.encode_body(block["lines"], 0), True)
         for group in (1, 3):
             assert _typing(P.encode_body(ua, 0, group), False)[0] == stock[0], block["name"]
+
+
+def test_cells_mode_writes_one_cell_byte_a_letter_and_no_wait():
+    box = "{05 00 00}{0B}{02 04}Згинь, Тобі!\n{03 30}{06}"
+    body = P.encode_body([box], 0, P.CELLS_MODE)
+    text = [P.UA_CODE[ch] for ch in "Згинь"] + [P.CELL_PUNCT[","], 0x20] + [P.UA_CODE[ch] for ch in "Тобі"]
+    assert body == bytes([5, 0, 0, 0x0B, 2, 4, *text, P.CELL_PUNCT["!"], P.SCRIPT_LF, 3, 0x30, 6])
+    assert P.CELL_PUNCT == {ch: 0xC7 + i for i, ch in enumerate("!,-.:?")}
+    assert P.UA_CODE["Т"] == 0x96 and ord("T") not in body  # a twin is its own cell, not the ASCII glyph
+    # @u.k: a cell byte is one glyph, so the close op of box 0 is op 1 right after the two letters
+    assert P.encode_body(["{02 03}Її{06}", "{0F @0.1}{00}"], 0x100, P.CELLS_MODE) == bytes(
+        [2, 3, P.UA_CODE["Ї"], P.UA_CODE["ї"], 6, 0x0F, 0, 0, 1, 4, 0])
+    with pytest.raises(ValueError, match="no cell"):
+        P.encode_body(["{02 03}é{06}"], 0, P.CELLS_MODE)
+
+
+def test_cells_mode_keeps_every_stock_box_byte_for_byte_outside_its_text():
+    if not IMAGE.is_file():
+        pytest.skip(f"no decrypted image at {IMAGE}")
+    for block in (b for b in P.unpack(str(IMAGE))["blocks"] if b["kind"] == "script"):
+        ua = ["".join(part if i % 2 else "".join(ch if ch in "\n " else "жо,"[k % 3] for k, ch in enumerate(part))
+                      for i, part in enumerate(re.split(r"(\{[^}]*\})", line))) for line in block["lines"]]
+        stock, cells = P.encode_body(block["lines"], 0), P.encode_body(ua, 0, P.CELLS_MODE)
+        assert _ops(cells, True) == _ops(stock, False), block["name"]  # the same ops in the same order, no wait added
+
+
+def _ops(body: bytes, cells: bool):
+    out, i = [], 0
+    while i < len(body):
+        n = P._op_len(body, i, cells)
+        if body[i] < 0x20 and body[i] not in (P.SCRIPT_LF, 0x1A):
+            out.append(body[i:i + n])
+        i += n
+    return out
+
+
+def test_serif_font_cells_hold_every_cell_of_both_sheets():
+    data = P.serif_font_cells()
+    assert data[:8] == P.FONT_MAGIC and struct.unpack_from("<II", data, 8) == (1, 154)
+    records = [data[16 + 48 * i:16 + 48 * (i + 1)] for i in range(154)]
+    assert [(r[0], r[1]) for r in records] == [(code, sheet) for sheet in (0, 1) for code in range(0x80, 0xCD)]
+    rows = P.dialogue_serif.DESIGN["Б"]
+    cell = records[1][4:]
+    drawn = ["".join("#" if (cell[4 * y + x // 2] >> 4 * (x & 1)) & 15 else "." for x in range(8)) for y in range(11)]
+    assert drawn == rows and set(cell) <= {0, P.INK, P.INK << 4, P.INK * 0x11}
+    assert records[77][4:] == records[0][4:]  # the two sheets take the same cells

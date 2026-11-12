@@ -25,6 +25,10 @@ Text kinds and their bytes:
   writes a letter with a Latin twin as the ASCII glyph (the same picture: ``latin1.bin`` cells are composed
   from that font) and follows the other Ukrainian letters with the wait op ``03 n`` of the same length
   (``encode_body``); nothing else of a box's op sequence changes.
+  Cells mode (``build_patch(doc, cells=True)``, off by default): for a port build whose interpreter draws a
+  byte 0x80..0xFF from its ``latin1.bin`` cell with the plain glyph's wait. Every Ukrainian letter is its one
+  cell byte (twins too) and ``! , - . : ?`` are the cells 0xC7.. (``CELL_PUNCT``), so a box is set in one
+  font (``dialogue_serif``, ``serif_font_cells``) at the stock pace with no added op.
 - ``sel``: the hint lines of the file select / name entry screen (``Select``, ``Decide``, ...) and the dialogue
   speaker names: ``menu`` bytes, but these drawers show every byte as a cell of the 16 x 16 sheet in the PS1 VRAM
   (no ``01 xx`` escape), so the Ukrainian letters are single bytes 0x60.. (``SEL_CODE``), the kana cells
@@ -43,7 +47,7 @@ Picoripi document (``source/ps1text.json``)::
 Command line::
 
     python -m plugins.castlevania_sotn_xbla.ps1_text unpack <xex_image.bin> <source dir>
-    python -m plugins.castlevania_sotn_xbla.ps1_text build <translation json> <stock fonts.zip> <mod dir>
+    python -m plugins.castlevania_sotn_xbla.ps1_text build <translation json> <stock fonts.zip> <mod dir> [--cells]
 """
 from __future__ import annotations
 
@@ -56,7 +60,7 @@ import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from plugins.castlevania_sotn import script as ps1_script
-from plugins.castlevania_sotn_xbla import bios_font
+from plugins.castlevania_sotn_xbla import bios_font, dialogue_serif
 
 FORMAT = "sotn-xbla-ps1text"
 BASE = 0x82000000
@@ -183,13 +187,13 @@ def _tag(data: bytes, symbols: Optional[dict] = None) -> str:
     return "{" + " ".join(tokens) + "}"
 
 
-def _op_offsets(unit: bytes) -> List[int]:
+def _op_offsets(unit: bytes, cells: bool = False) -> List[int]:
     """Offsets of the ops of one box (line breaks and glyphs excluded): what ``@u.k`` counts."""
     offsets, i = [], 0
     while i < len(unit):
         if unit[i] < 0x20 and unit[i] not in (SCRIPT_LF, 0x1A):
             offsets.append(i)
-        i += _op_len(unit, i)
+        i += _op_len(unit, i, cells)
     return offsets
 
 
@@ -205,11 +209,15 @@ def script_symbols(units: List[bytes], base: int) -> dict:
 
 # How many ``1A xx`` letters share one wait op, finest first: a script takes the first that fits its home.
 PACE_GROUPS = (1, 2, 3, 4, 6, 8, 255)
+CELLS_MODE = 0  # the ``group`` of cells mode: one cell byte a letter, no wait op
+CELL_PUNCT = {ch: 0x80 + len(dialogue_serif.ORDER) + i for i, ch in enumerate(dialogue_serif.PUNCT)}
 
 
 def encode_body(units: List[str], base: int, group: int = 1) -> bytes:
     """The script bytes of the boxes at ``base``: ``@u.k`` pointers resolved to their new addresses. Ukrainian
-    letters keep the typewriter pace (the module docstring): a wait op after every ``group`` of them."""
+    letters keep the typewriter pace (the module docstring): a wait op after every ``group`` of them, or
+    single cell bytes for ``CELLS_MODE``."""
+    cells = group == CELLS_MODE
     pace = [None, group, []]
     parts = []
     for unit in units:
@@ -223,7 +231,8 @@ def encode_body(units: List[str], base: int, group: int = 1) -> bytes:
     for data, refs, _ in parts:
         data = bytearray(data)
         for pos, u, k in refs:
-            offsets = [o for o in _op_offsets(bytes(parts[u][0])) if o not in parts[u][2]]  # @u.k: the stock ops
+            # @u.k: the stock ops
+            offsets = [o for o in _op_offsets(bytes(parts[u][0]), cells) if o not in parts[u][2]]
             if k >= len(offsets):
                 raise ValueError(f"script pointer @{u}.{k}: box {u} has {len(offsets)} ops")
             struct.pack_into(">I", data, pos, base + starts[u] + offsets[k])
@@ -385,10 +394,11 @@ def _is_pointer(raw: bytes) -> bool:
     return raw[0] in (0x82, 0x83) or raw == b"\0\0\0\0"
 
 
-def _op_len(data: bytes, i: int) -> int:
-    """Bytes of the op (or character) at i: ASCII 1, `1A xx` and Shift-JIS pairs 2, ops 1 + parameters."""
+def _op_len(data: bytes, i: int, cells: bool = False) -> int:
+    """Bytes of the op (or character) at i: ASCII 1, `1A xx` and Shift-JIS pairs 2, ops 1 + parameters.
+    ``cells``: a body of cells mode, where a byte 0x80.. is one cell."""
     b = data[i]
-    if 0x20 <= b < 0x7F:
+    if 0x20 <= b < 0x7F or (cells and b >= 0x80):
         return 1
     if b >= 0x80 or b == 0x1A:
         return 2
@@ -485,6 +495,16 @@ def encode_unit(text: str, pace: Optional[list] = None) -> Tuple[bytes, List[Tup
                     out.append(int(token, 16))
             continue
         for ch in part:
+            if pace is not None and pace[1] == CELLS_MODE:
+                if ch == "\n":
+                    out.append(SCRIPT_LF)
+                elif ch in UA_CODE or ch in CELL_PUNCT:
+                    out.append(UA_CODE.get(ch) or CELL_PUNCT[ch])
+                elif 0x20 <= ord(ch) < 0x7F:
+                    out.append(ord(ch))
+                else:  # a two-byte glyph would read as two cells
+                    raise ValueError(f"script text (cells mode): no cell for {ch!r}")
+                continue
             if pace is not None and pace[0] is not None and ch in UA_CODE:
                 if ch in HOMOGLYPHS:
                     ch = HOMOGLYPHS[ch]
@@ -807,9 +827,10 @@ def cyrillic_sheet(stock_sheet: bytes, game_font: bytes) -> bytes:
 
 # --- the patch file -----------------------------------------------------------------------------------------
 
-def build_patch(doc: dict, scripts_only: bool = False) -> bytes:
+def build_patch(doc: dict, scripts_only: bool = False, cells: bool = False) -> bytes:
     """The ps1text_<code>.bin patch of ``doc``. ``scripts_only``: the script blocks alone, without the Ukrainian
-    glyphs, labels and messages: a pack of another language (ps1text_en_psp.bin), the rest stays stock."""
+    glyphs, labels and messages: a pack of another language (ps1text_en_psp.bin), the rest stays stock.
+    ``cells``: the scripts in cells mode (the module docstring); ships with ``serif_font_cells`` only."""
     pool = bytearray()
     ptrs: List[Tuple[int, int]] = []
     raws: List[Tuple[int, bytes]] = []
@@ -842,12 +863,13 @@ def build_patch(doc: dict, scripts_only: bool = False) -> bytes:
             runs = homes[block["name"]]
             if not runs:
                 raise ValueError(f"{block['name']}: no free runs of its own scene (document from an old unpack)")
-            for group in PACE_GROUPS:  # the finest typewriter pace that fits the scene's data
+            groups = (CELLS_MODE,) if cells else PACE_GROUPS
+            for group in groups:  # the finest typewriter pace that fits the scene's data
                 try:  # the length first, the home decides the pointers
                     at = place(encode_body(block["lines"], 0, group), runs)
                     break
                 except ValueError:
-                    if group == PACE_GROUPS[-1]:
+                    if group == groups[-1]:
                         raise
             raws.append((at, encode_body(block["lines"], at, group)))
             raws.append((int(block["table"]), struct.pack(">I", at)))
@@ -910,6 +932,24 @@ def build_font_cells(stock_zip: str) -> bytes:
                            for i, name in enumerate(("latin1.bin", "latin1_upres.bin"))})
 
 
+def serif_font_cells() -> bytes:
+    """ps1font_uk.bin of cells mode: every cell of ``dialogue_serif`` (the letters from 0x80, the punctuation
+    after them) for both sheets, in the format of ``font_cells``. No stock pixel: the file needs no fonts.zip."""
+    codes = {**UA_CODE, **CELL_PUNCT}
+    if dialogue_serif.ORDER != UA_CELLS or set(dialogue_serif.DESIGN) != set(codes):
+        raise ValueError("dialogue_serif does not hold the cells of UA_CELLS and its punctuation")
+    records = []
+    for sheet in (0, 1):
+        for ch, code in sorted(codes.items(), key=lambda item: item[1]):
+            rows = dialogue_serif.DESIGN[ch]
+            if len(rows) != CELL_HEIGHT or any(len(row) != 8 for row in rows):
+                raise ValueError(f"dialogue_serif: {ch!r} is not {CELL_HEIGHT} rows of 8")
+            cell = bytes(sum((INK if row[x] == "#" else 0) << 4 * (x & 1) for x in (i, i + 1))
+                         for row in rows for i in range(0, 8, 2))
+            records.append(struct.pack("<BBH", code, sheet, 0) + cell)
+    return FONT_MAGIC + struct.pack("<II", 1, len(records)) + b"".join(records)
+
+
 def _write(path: str, data: bytes) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = path + ".tmp"
@@ -933,12 +973,14 @@ def main(argv: List[str]) -> int:
             print(f"{block['name']}: {len(block['lines'])} units")
         print("wrote", path)
         return 0
+    serif = "--cells" in argv  # cells mode: for a port build that draws script bytes 0x80.. as cells
+    argv = [a for a in argv if a != "--cells"]
     if len(argv) == 4 and argv[0] == "build":
         with open(argv[1], encoding="utf-8") as f:
             doc = json.load(f)
-        patch = build_patch(doc)
+        patch = build_patch(doc, cells=serif)
         _write(os.path.join(argv[3], "game", "MEDIA", "ps1text_uk.bin"), patch)
-        cells = build_font_cells(argv[2])
+        cells = serif_font_cells() if serif else build_font_cells(argv[2])
         _write(os.path.join(argv[3], "game", "MEDIA", "ps1font_uk.bin"), cells)
         print(f"ps1text_uk.bin: {len(patch)} bytes, ps1font_uk.bin: {len(cells)} bytes, under {argv[3]}/game/MEDIA")
         return 0
