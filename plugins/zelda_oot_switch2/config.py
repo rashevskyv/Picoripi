@@ -12,8 +12,12 @@ REFERENCE_LANGUAGES = ("EUru", "EUen")  # the reference columns, in this order (
 DICTIONARY_PACK = "romfs/Pack/ZsDic.pack.zs"
 BUILD_TARGET = "nup"
 HOOKSHOT_TARGET = "hookshot"   # Hookshot (github.com/NotRexed/Hookshot): the game recompiled for Windows
-# What the wizard copies out of the package (path prefixes inside it): the text, its zstd dictionaries, the fonts.
-UNPACKED_PREFIXES = ("romfs/Mals/", DICTIONARY_PACK, "romfs/Font2/")
+# What the wizard copies out of the package (path prefixes inside it): the text, its zstd dictionaries, the fonts,
+# the title logo textures and the boss title cards (texture_sources.json).
+UNPACKED_PREFIXES = ("romfs/Mals/", DICTIONARY_PACK, "romfs/Font2/",
+                     "romfs/UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.bntx.zs",
+                     "romfs/UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs",
+                     "romfs/UI/CustomTex/BossName/")
 
 PROBLEM_DEFINITIONS, DEFAULT_DETECTION_SETTINGS, DEFAULT_AUTOFIX_SETTINGS = generate_base_config(
     PLUGIN_PREFIX,

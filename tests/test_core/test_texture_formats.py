@@ -200,6 +200,14 @@ def test_tegra_block_linear_offsets_are_distinct():
     assert len(set(offsets)) == len(offsets) == 800
 
 
+def test_switch_2_gobs_swap_row_bit_one_with_the_16_byte_column():
+    switch, switch2 = tegra.block_addresses(4, 8, 16, 1), tegra.block_addresses(4, 8, 16, 1, nvn2=True)
+    assert sorted(switch) == sorted(switch2)
+    assert (switch[1], switch2[1]) == (32, 64)          # element x=1: the second 16 bytes of a GOB row
+    assert (switch[2 * 4], switch2[2 * 4]) == (64, 32)  # element y=2
+    assert switch[4] == switch2[4] == 16 and switch[4 * 4] == switch2[4 * 4] == 128
+
+
 def test_mip_levels_halve_down_to_one_pixel():
     assert [m.size for m in surface.mip_levels(picture(8, 2), 4)] == [(8, 2), (4, 1), (2, 1), (1, 1)]
 
@@ -384,10 +392,11 @@ def test_ctpk_lists_its_textures_and_writes_one():
     assert ctpk.read(new, {})[1].image.getpixel((3, 3)) == (255, 255, 255, 255)
 
 
-def make_bntx(textures):
-    """``[(name, format byte, image)]`` -> a BNTX of single-level textures, block height 1."""
+def make_bntx(textures, nvn2=False):
+    """``[(name, format byte, image)]`` -> a BNTX of single-level textures, block height 1 (a Switch 2 one with nvn2)."""
     out = bytearray(0x40)
     out[:4] = b"BNTX"
+    out[0x20:0x24] = b"Ounc" if nvn2 else b"NX  "
     table_at = len(out)
     out += bytes(8 * len(textures))
     struct.pack_into("<IQ", out, 0x24, len(textures), table_at)
@@ -395,7 +404,7 @@ def make_bntx(textures):
         codec = pixels.codec(bntx.FORMATS[fmt])
         bw, bh = codec.block
         wide, high = -(-image.width // bw), -(-image.height // bh)
-        offsets = tegra.block_addresses(wide, high, codec.size, 1)
+        offsets = tegra.block_addresses(wide, high, codec.size, 1, nvn2)
         pixels_data = bytearray(max(offsets) + codec.size)
         surface.write(pixels_data, 0, codec, image.width, image.height, image, offsets)
         name_at = len(out)
@@ -418,6 +427,16 @@ def make_bntx(textures):
         struct.pack_into("<Q", out, mips_at, data_at)
         struct.pack_into("<Q", out, table_at + 8 * index, brti)
     return bytes(out)
+
+
+def test_a_switch_2_bntx_reads_and_writes_in_its_own_gob_order():
+    data = make_bntx([("Logo", 0x0B, picture(40, 20)), ("Mask", 0x1D, picture(32, 16))], nvn2=True)
+    textures = bntx.read(data, {})
+    assert textures[0].image.tobytes() == picture(40, 20).tobytes()
+    assert bntx.write(data, {0: textures[0].image, 1: textures[1].image}, {}) == data
+    switch1 = make_bntx([("Logo", 0x0B, picture(40, 20))])
+    assert bntx.read(switch1, {})[0].image.tobytes() == picture(40, 20).tobytes()
+    assert switch1[0x200:] != make_bntx([("Logo", 0x0B, picture(40, 20))], nvn2=True)[0x200:]
 
 
 def test_bntx_textures_by_name_and_unsupported_formats_listed():

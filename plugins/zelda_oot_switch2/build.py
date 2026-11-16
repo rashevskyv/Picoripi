@@ -33,6 +33,7 @@ from .config import BUILD_TARGET, DICTIONARY_PACK, TARGET_LANGUAGE, TEXT_ARCHIVE
 
 RESOURCE_TABLE = "romfs/System/Resource/ResourceSizeTable.Product."
 FONT_FOLDER = "Font2"   # a font edit lands in ``<translation>/../Font2``, the mirror of the source's ``../Font2``
+MIRRORED_FOLDERS = (FONT_FOLDER, "UI")   # font and texture edits: ``<translation>/../<folder>`` mirrors ``romfs/<folder>``
 
 
 def graft(english_raw: bytes, translated_raw: bytes, russian_raw: bytes) -> Optional[bytes]:
@@ -54,7 +55,7 @@ def graft(english_raw: bytes, translated_raw: bytes, russian_raw: bytes) -> Opti
 
 
 def changes_of(root: Path, source_dir: str, translation_dir: str) -> Dict[str, bytes]:
-    """``{path in the package: new bytes}`` for the translated text archives and the edited fonts."""
+    """``{path in the package: new bytes}`` for the translated text archives and the edited fonts and textures."""
     source = Path(source_dir)
     source_rel = source.resolve().relative_to(root.resolve()).as_posix()
     changes: Dict[str, bytes] = {}
@@ -66,11 +67,12 @@ def changes_of(root: Path, source_dir: str, translation_dir: str) -> Dict[str, b
         data = graft((source / archive.name).read_bytes(), archive.read_bytes(), (source / slot_name).read_bytes())
         if data is not None:
             changes[f"{source_rel}/{slot_name}"] = data
-    fonts = Path(translation_dir).parent / FONT_FOLDER
-    for path in sorted(fonts.rglob("*")) if fonts.is_dir() else ():
-        if path.is_file():
-            rel = path.relative_to(fonts).as_posix()
-            changes[posixpath.normpath(f"{source_rel}/../{FONT_FOLDER}/{rel}")] = path.read_bytes()
+    for folder in MIRRORED_FOLDERS:
+        mirror = Path(translation_dir).parent / folder
+        for path in sorted(mirror.rglob("*")) if mirror.is_dir() else ():
+            if path.is_file():
+                rel = path.relative_to(mirror).as_posix()
+                changes[posixpath.normpath(f"{source_rel}/../{folder}/{rel}")] = path.read_bytes()
     return changes
 
 

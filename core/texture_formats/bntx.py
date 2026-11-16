@@ -8,7 +8,8 @@ a block uses smaller blocks (the block height halves once per such level).
 
 Every 2D ASTC block size reads and writes (Animal Crossing uses 4x4, 5x4, 5x5, 6x5, 6x6, 8x8 and 12x12); BC6H is
 listed but cannot be decoded yet. A Switch BFRES (``FRES``, a model) is read and written through the first BNTX embedded in it (its
-size at 0x1C of the BNTX): Animal Crossing's signs keep their English words there.
+size at 0x1C of the BNTX): Animal Crossing's signs keep their English words there. A Switch 2 BNTX (``Ounc`` in
+place of ``NX  ``) has the same tables and uses the NVN2 GOB order (``tegra.block_addresses(nvn2=True)``).
 """
 from __future__ import annotations
 
@@ -55,7 +56,7 @@ def _textures(data: bytes) -> List[Dict[str, Any]]:
         pointers = struct.unpack_from("<Q", data, brti + 0x70)[0]
         levels = [struct.unpack_from("<Q", data, pointers + 8 * level)[0] for level in range(max(1, mips))]
         out.append({"name": name, "format": fmt, "width": width, "height": height, "levels": levels,
-                    "block_log2": layout & 7})
+                    "block_log2": layout & 7, "nvn2": data[0x20:0x24] == b"Ounc"})
     return out
 
 
@@ -77,7 +78,8 @@ def _layouts(texture: Dict[str, Any], codec: pixels.Codec):
         if level and 1 << (high - 1).bit_length() < lines:
             shift += 1
         block_height = 1 << max(0, texture["block_log2"] - shift)
-        out.append((at, width, height, tegra.block_addresses(wide, high, codec.size, block_height)))
+        out.append((at, width, height, tegra.block_addresses(wide, high, codec.size, block_height,
+                                                                         texture.get("nvn2", False))))
     return out
 
 

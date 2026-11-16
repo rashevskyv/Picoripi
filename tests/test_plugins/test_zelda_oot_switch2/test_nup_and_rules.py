@@ -113,6 +113,9 @@ FILES = {
     "romfs/Mals/EUru.Product.110.sarc.zs": samples.sarc({"ActorMsg/Npc.msbt": samples.msbt([("Name", samples.text("Slot-RU Saria"))])}),
     "romfs/Pack/ZsDic.pack.zs": b"dictionaries",
     "romfs/Font2/Scalable/ClarimoUDPE-Light.Nin_Ounce_NVN2.bfotf.zs": b"font",
+    "romfs/UI/CustomTex/BossName/Enemy_DungeonBoss_Gohma_EUru.bntx.zs": b"boss card",
+    "romfs/UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.bntx.zs": b"title logo",
+    "romfs/UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.blarc.zs": b"title layout",
     "romfs/Model/Link.bfres.zs": b"model",
 }
 
@@ -165,7 +168,7 @@ def test_the_wizard_knows_this_game_only(tmp_path):
     assert rules.identify_source(str(tmp_path / "missing.nup")) is None
 
 
-def test_unpack_copies_only_text_dictionaries_and_fonts(tmp_path):
+def test_unpack_copies_only_text_dictionaries_fonts_and_textures(tmp_path):
     target = tmp_path / "unpacked"
     target.mkdir()
     steps = []
@@ -174,7 +177,8 @@ def test_unpack_copies_only_text_dictionaries_and_fonts(tmp_path):
     assert result == str(target)
     written = sorted(path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file())
     assert written == sorted([".picoripi_disc.json"] + [
-        path for path in FILES if path.startswith(("romfs/Mals", "romfs/Pack", "romfs/Font2"))])
+        path for path in FILES if path.startswith(("romfs/Mals", "romfs/Pack", "romfs/Font2", "romfs/UI"))
+        and not path.endswith(".blarc.zs")])
     assert (target / "romfs/Pack/ZsDic.pack.zs").read_bytes() == b"dictionaries"
     assert steps[-1] == 100
 
@@ -401,6 +405,28 @@ def test_the_build_writes_a_package_with_the_translation_in_the_russian_slot(tmp
     assert first_texts(rebuilt["romfs/Mals/EUru.Product.110.sarc.zs"])[0] == "Саріа"
     assert {path: data for path, data in rebuilt.items() if "EUru" not in path} == {
         path: data for path, data in files.items() if "EUru" not in path}
+
+
+def test_a_texture_edit_beside_the_translation_lands_in_the_package(tmp_path):
+    files = {**FILES, "romfs/Mals/USen.Product.110.sarc.zs": npc_archive("Saria"),
+             "romfs/Mals/EUru.Product.110.sarc.zs": npc_archive("Slot-RU Saria"),
+             "romfs/Pack/ZsDic.pack.zs": samples.zsdic_pack(samples.dictionary())}
+    image = tmp_path / "game.nup"
+    image.write_bytes(package(files))
+    unpacked = tmp_path / "unpacked"
+    GameRules().unpack_sources({"base": str(image)}, str(unpacked), ignore, lambda: False)
+    translation = tmp_path / "translation"
+    translation.mkdir()
+    (translation / "USen.Product.110.sarc.zs").write_bytes(npc_archive("Саріа"))
+    card = tmp_path / "UI/CustomTex/BossName/Enemy_DungeonBoss_Gohma_EUru.bntx.zs"
+    card.parent.mkdir(parents=True)
+    card.write_bytes(b"ukrainian boss card")
+
+    result = build.build_nup(str(unpacked / "romfs/Mals"), str(translation), str(tmp_path / "build"), ignore, lambda: False)
+
+    rebuilt = read_all(result)
+    assert rebuilt["romfs/UI/CustomTex/BossName/Enemy_DungeonBoss_Gohma_EUru.bntx.zs"] == b"ukrainian boss card"
+    assert rebuilt["romfs/UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.bntx.zs"] == b"title logo"
 
 
 def size_table(entries):

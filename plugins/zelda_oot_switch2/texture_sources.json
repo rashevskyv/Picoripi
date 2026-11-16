@@ -1,0 +1,5 @@
+[
+  {"label": "Title logo (US / EU, also shown in the Russian slot)", "kind": "title_screen", "format": "bntx", "path": "../UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.bntx.zs"},
+  {"label": "Title logo, menus (US / EU, also shown in the Russian slot)", "kind": "title_screen", "format": "bntx", "path": "../UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs"},
+  {"label": "Boss title cards (Russian slot, the build's target)", "kind": "area_card", "format": "bntx", "path": "../UI/CustomTex/BossName/*_EUru.bntx.zs"}
+]
