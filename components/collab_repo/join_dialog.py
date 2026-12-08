@@ -85,4 +85,6 @@ class JoinDialog(QDialog):
 
 
 def join_translation(mw: Any) -> None:
+    if session.refuse_if_busy(mw):
+        return
     JoinDialog(mw).exec()

@@ -19,10 +19,8 @@ from PyQt6.QtWidgets import (
     QHeaderView, QTableView, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from components.collab_repo import session
+from components.collab_repo import session, sync
 from components.collab_repo.share_dialog import MembersTable
-from components.collab_repo import sync
-from components.collab_repo.sync import apply_rows, flush_editor, skipped_message
 from core.collab.repo import merge, store
 from core.collab.repo.rows import build_index, take_snapshot
 from core.collab.roles import HOST, allowed
@@ -53,7 +51,14 @@ def problems_for(mw: Any, item: merge.ReviewItem) -> str:
     except (IndexError, TypeError):
         return tr("the row is no longer in the project")
     found = []
-    if compare_tags(item.proposal, original)[0] != TAG_STATUS_OK:
+    scan = getattr(mw, "issue_scan_handler", None)
+    rules = getattr(mw, "current_game_rules", None)
+    if scan is not None and rules is not None:       # the same checks the editor's issue scan runs; changes nothing
+        names = rules.get_problem_definitions() or {}
+        ids = sorted({p for per_line in scan.analyze_text(item.block, item.string, item.proposal, original)
+                      for p in per_line})
+        found.extend(str((names.get(p) or {}).get("name") or p) for p in ids)
+    elif compare_tags(item.proposal, original)[0] != TAG_STATUS_OK:
         found.append(tr("the tags differ from the original"))
     if not text_fits_place(mw, original, item.proposal, item.block, item.string):
         found.append(tr("too long for the window"))
@@ -318,7 +323,7 @@ class ReviewWindow(QWidget):
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
-        owner, ready = self._is_owner(), self._loaded is not None and not busy
+        owner, ready = self._is_owner(), self._loaded is not None and not busy and not session.busy(self.mw)
         for button in (self.accept_button, self.reject_button, self.edit_button, self.publish_button):
             button.setVisible(owner)
             button.setEnabled(ready)
@@ -331,6 +336,8 @@ class ReviewWindow(QWidget):
 
     def _start(self, work: Callable, on_ok: Callable[[Any], None], text: str) -> None:
         """Run ``work`` in the background with the buttons off; ``on_ok(value)`` on success, the message otherwise."""
+        if session.refuse_if_busy(self.mw):
+            return
         self._say(text)
         self._set_busy(True)
 
@@ -345,7 +352,7 @@ class ReviewWindow(QWidget):
             if self._reload_wanted and not self._busy:
                 self.reload()
 
-        worker = session.run_in_background(self, work, finished)
+        worker = session.run_in_background(self, work, finished, self.mw)
         if worker is not None:
             self._workers.append(worker)
 
@@ -360,7 +367,7 @@ class ReviewWindow(QWidget):
         if found is None:
             self.close()
             return
-        flush_editor(self.mw)
+        sync.flush_editor(self.mw)
         snapshot, names = take_snapshot(self.mw)
         self._start(lambda cancelled: load_review(found[1], snapshot, names, cancelled), self._on_loaded,
                     tr("Reading the inbox files…"))
@@ -409,28 +416,32 @@ class ReviewWindow(QWidget):
         self._start(lambda _cancelled: store.write_decisions(folder, snapshot),
                     lambda _v: self._say(tr("Decision saved.")), tr("Saving the decision…"))
 
-    def _apply_items(self, rows: List[Tuple[merge.ReviewItem, str]], then: Callable[[], None]) -> None:
+    def _apply_items(self, rows: List[Tuple[merge.ReviewItem, str]],
+                     then: Callable[[List[Tuple[merge.ReviewItem, str]]], None]) -> None:
         """Write proposals into the project, drop the applied ones from the list, save the project, then ``then``.
 
         A row that is no longer as the list showed it is left alone and the window reloads after the save."""
-        skipped = apply_rows(self.mw, [(i.block, i.string, text, i.mine) for i, text in rows])
+        if session.refuse_if_busy(self.mw):
+            return
+        skipped = sync.apply_rows(self.mw, [(i.block, i.string, text, i.mine) for i, text in rows])
         left = {(b, s) for b, s, _t, _o in skipped}
-        self.model.remove([i for i, _t in rows if (i.block, i.string) not in left])
+        applied = [(i, t) for i, t in rows if (i.block, i.string) not in left]
+        self.model.remove([i for i, _t in applied])
 
         def saved() -> None:
-            then()
+            then(applied)
             if skipped:
-                session.notify(self, skipped_message(len(skipped)))
+                session.notify(self, sync.skipped_message(len(skipped)))
                 self.reload()
 
-        sync.save_then(self.mw, saved)
+        sync.save_then(self.mw, saved, tr("The project could not be saved, so nothing was written to the repo folder."))
 
     def accept_selected(self) -> None:
         items = self._selected()
         if items and self._is_owner() and not self._busy:
-            self._apply_items([(i, i.proposal) for i in items], lambda: self._say(
+            self._apply_items([(i, i.proposal) for i in items], lambda applied: self._say(
                 tr("Accepted {count}. They are in your project; Publish writes them to the repo folder.")
-                .format(count=len(items))))
+                .format(count=len(applied))) if applied else None)
 
     def reject_selected(self) -> None:
         items = self._selected()
@@ -453,7 +464,9 @@ class ReviewWindow(QWidget):
         edited, ok = QInputDialog.getMultiLineText(self, tr("Edit"), tr("The text to accept:"), item.proposal)
         if not ok:
             return
-        def decided() -> None:
+        def decided(applied: List[Tuple[merge.ReviewItem, str]]) -> None:
+            if not applied:                       # the row changed meanwhile: nothing was accepted, nothing is recorded
+                return
             if edited != item.proposal:
                 merge.accepted_with_edit(self._decisions, item)
             self._save_decisions()
@@ -509,6 +522,8 @@ class ReviewWindow(QWidget):
     def closeEvent(self, event) -> None:
         for worker in self._workers:
             if not sip.isdeleted(worker):
+                if worker.isRunning():
+                    session.set_busy(self.mw, False)            # its result will not come
                 safe_shutdown_thread(worker, worker, timeout_ms=1000)
         self._workers = []
         if getattr(self.mw, "shared_review_window", None) is self:

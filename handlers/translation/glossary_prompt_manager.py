@@ -104,11 +104,6 @@ class GlossaryPromptManager:
         except (TypeError, ValueError):
             return None
 
-    @staticmethod
-    def _newest_glossary_in(directory: Path) -> Optional[Path]:
-        """Existing glossary file in ``directory``; the newer one if both exist."""
-        return newest_glossary_in(directory)
-
     def _resolve_glossary_path(self, plugin_name: Optional[str]) -> Optional[Path]:
         """Resolve the glossary path for the open project.
 
@@ -123,7 +118,7 @@ class GlossaryPromptManager:
         project_dir = self._project_dir()
         if project_dir is None:
             return None
-        return self._newest_glossary_in(project_dir) or (project_dir / "glossary.json")
+        return newest_glossary_in(project_dir) or (project_dir / "glossary.json")
 
     # ── Public: load prompts (cached) ───────────────────────────────────
 

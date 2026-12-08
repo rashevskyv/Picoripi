@@ -6,6 +6,7 @@ progress window (Get, Send, Join, Share); ``run_in_background`` is quiet (the re
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple
@@ -39,16 +40,46 @@ class WriteGuard:
     """Tells a worker's runner whether the first write has started.
 
     A cancel before that stops the worker with nothing written; after it the cancel is ignored, so the result
-    (what was written) is always reported."""
+    (what was written) is always reported. One lock decides a race between the two: either the cancel wins and
+    the worker never writes, or the write starts and the cancel is refused."""
 
     def __init__(self) -> None:
         self.writing = False
+        self._cancel = False
+        self._lock = threading.Lock()
 
     def begin_write(self, cancelled: Callable[[], bool]) -> None:
         """Call right before the first write of an operation."""
-        if cancelled():
-            raise Cancelled(tr("Cancelled. Nothing was written."))
-        self.writing = True
+        with self._lock:
+            if self.writing:
+                return
+            if self._cancel or cancelled():
+                raise Cancelled(tr("Cancelled. Nothing was written."))
+            self.writing = True
+
+    def request_cancel(self) -> bool:
+        """The user pressed Cancel: ``True`` if nothing is written (and nothing will be), ``False`` if too late."""
+        with self._lock:
+            if self.writing:
+                return False
+            self._cancel = True
+            return True
+
+
+def busy(mw: Any) -> bool:
+    """One repo operation at a time per main window (any read or write of a repo folder)."""
+    return bool(getattr(mw, "shared_busy", False))
+
+
+def set_busy(mw: Any, on: bool) -> None:
+    mw.shared_busy = on
+
+
+def refuse_if_busy(mw: Any) -> bool:
+    if busy(mw):
+        notify(mw, tr("Another shared-translation operation is still running. Try again when it ends."))
+        return True
+    return False
 
 
 def notify(mw: Any, text: str, warning: bool = False, detail: str = "") -> None:
@@ -141,21 +172,36 @@ def run_repo_call(mw: Any, work: Callable[[Callable[[], bool]], Any], on_done: C
         else:
             notify(mw, result[1], True)
 
+    if refuse_if_busy(mw):
+        return
+    set_busy(mw, True)
+
+    def finish(result: Any) -> None:
+        set_busy(mw, False)                      # before the callbacks: they may start the next step
+        done(result)
+
     call = _guard(work)
     if app_mode.headless:
-        _inline(call, done)
+        _inline(call, finish)
     else:
-        run_companion_call(mw, call, done, label=label, title=title(),
-                           keep_result=(lambda: guard.writing) if guard else None)
+        run_companion_call(mw, call, finish, label=label, title=title(),
+                           keep_result=(lambda: not guard.request_cancel()) if guard else None,
+                           on_cancel=lambda: set_busy(mw, False))
 
 
 def run_in_background(owner: QObject, work: Callable[[Callable[[], bool]], Any],
-                      on_result: Callable[[bool, Any], None]) -> Optional[CompanionCallWorker]:
+                      on_result: Callable[[bool, Any], None], mw: Any = None) -> Optional[CompanionCallWorker]:
     """No progress window. ``on_result(ok, value_or_message)`` runs on the GUI thread, unless ``owner`` is gone.
 
     The caller keeps the returned worker (``None`` when headless) and hands it to ``safe_shutdown_thread`` when
-    its window closes; ``work`` sees the interruption through ``cancelled()``."""
+    its window closes; ``work`` sees the interruption through ``cancelled()``. With ``mw`` the call holds the
+    main window's busy flag until it ends, or until ``owner`` is gone."""
+    if mw is not None:
+        set_busy(mw, True)
+
     def done(result: Any) -> None:
+        if mw is not None:
+            set_busy(mw, False)
         if sip.isdeleted(owner):
             return
         on_result(*(result if result is not None else (False, tr("The operation failed; see the log."))))

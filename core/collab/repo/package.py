@@ -38,6 +38,7 @@ TOP_FILES = ("manifest.json", "settings.json", "base.json")
 TOP_DIRS = ("source", "translation", "fonts", "textures", "glossary")
 _SKIP_FILES = ("project_settings.json", "issues_cache.json", "*.uiproj", "*.bak*", ".*")
 _SKIP_DIRS = ("collab", ".*")
+_SUPERSCRIPTS = str.maketrans("¹²³", "123")      # Windows treats COM¹ as COM1
 _PLUGIN = re.compile(r"[A-Za-z0-9_]+")
 _SERIES = re.compile(r"glossary/series/\d{1,3}\.json")
 _METADATA_KEY = re.compile(r"\((\d{1,6}), (\d{1,6})\)")
@@ -187,6 +188,11 @@ def _tree(prefix: str, root: Any, project_dir: Path) -> List[Tuple[str, Path]]:
         return [] if _skipped(path.name, _SKIP_FILES) else [(f"{prefix}/{path.name}", path)]
     if not path.is_dir():
         return []
+    local_state = (project_dir / "collab").resolve()          # holds the absolute path of the repo folder
+    if path.resolve() == local_state or local_state in path.resolve().parents:
+        raise RepoError(tr("The folder '{folder}' holds local state and cannot go into a package.").format(folder=path))
+    if _skipped(path.name, _SKIP_DIRS):                       # the walk skips such folders; the root is no exception
+        return []
     if _inside(path.resolve(), project_dir.resolve()):
         raise RepoError(tr("The folder '{folder}' is the project folder or holds it, so it cannot go into a package.")
                         .format(folder=path))
@@ -275,7 +281,7 @@ def _check_name(info: zipfile.ZipInfo) -> None:
     name = info.filename
     parts = name.rstrip("/").split("/")
     if ("\\" in name or ":" in name or any(p in ("", ".", "..") or p[-1] in ". " for p in parts)
-            or any(p.split(".")[0].strip().upper() in _DEVICE_NAMES for p in parts)
+            or any(p.split(".")[0].strip().upper().translate(_SUPERSCRIPTS) in _DEVICE_NAMES for p in parts)
             or stat.S_IFMT(info.external_attr >> 16) == stat.S_IFLNK):
         raise _forbidden(name)
     if parts[0] in TOP_DIRS:
@@ -311,10 +317,14 @@ def _destination(name: str) -> str:
 
 def _member_json(archive: zipfile.ZipFile, name: str) -> Dict[str, Any]:
     try:
-        data = json.loads(archive.read(name).decode("utf-8"))
+        with archive.open(name) as member:
+            raw = member.read(store.MAX_INBOX_BYTES + 1)         # the header size may lie: cap what is read
+        if len(raw) > store.MAX_INBOX_BYTES:
+            raise RepoError(tr("{name} in the package is too large.").format(name=name))
+        data = json.loads(raw.decode("utf-8"))
     except KeyError:
         raise RepoError(tr("The package has no {name}.").format(name=name)) from None
-    except (ValueError, zipfile.BadZipFile):
+    except (ValueError, RecursionError, zipfile.BadZipFile):
         raise RepoError(tr("{name} in the package cannot be read.").format(name=name)) from None
     if not isinstance(data, dict) or type(data.get("format")) is not int or data["format"] != FORMAT:
         raise RepoError(tr("{name} in the package has another format; this version of Picoripi reads format {expected}.")
@@ -401,7 +411,8 @@ def _create_project(archive: zipfile.ZipFile, manifest: Dict[str, Any], target: 
             settings[key] = str(folder)
     atomic_write_json(target / "project_settings.json", settings, indent=4, ensure_ascii=False)
     manager.project.metadata["settings"] = {k: v for k, v in settings.items() if k in manager.PROJECT_SETTINGS}
-    linked = sorted((target / "glossary" / "series").glob("*.json"), key=lambda p: int(p.stem))
+    linked = sorted((p for p in (target / "glossary" / "series").glob("*.json")
+                     if p.is_file() and p.stem.isascii() and p.stem.isdecimal()), key=lambda p: int(p.stem))
     if linked:                                          # the unpacked copies, not the folders above the project
         series.set_series_links(manager.project, linked)
         manager.project.metadata[series.AUTO_KEY] = False

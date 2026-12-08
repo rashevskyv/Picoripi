@@ -7,6 +7,7 @@ taken texts would look like the member's own edits at the next Send.
 """
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, Callable, List, Tuple
 
 from PyQt6.QtWidgets import QDialog
@@ -49,22 +50,50 @@ def flush_editor(mw: Any) -> None:
         flush()                                   # text still being typed counts as the member's text
 
 
-def save_then(mw: Any, then: Callable[[], None]) -> None:
+def get_skipped_message(count: int) -> str:
+    return tr("{count} rows were changed in your project while Get ran and were left alone. "
+              "The next Get offers them again.").format(count=count)
+
+
+def applied_result(plan: merge.GetPlan, result: merge.GetResult, skipped: List[Row]) -> merge.GetResult:
+    """The Get result with ``taken`` and ``replaced`` counting only rows that were written, so the message adds up."""
+    left = {(b, s) for b, s, _t, _o in skipped}
+    return dataclasses.replace(
+        result, taken=sum(1 for b, s, _t in plan.take if (b, s) not in left),
+        replaced=sum(1 for b, s, _t in result.apply[len(plan.take):] if (b, s) not in left))
+
+
+def tell_failure(mw: Any, text: str) -> None:
+    """A failed save already showed its own error box; the status bar says what was not written."""
+    bar = getattr(mw, "statusBar", None)
+    bar = bar() if callable(bar) else None
+    if bar is not None:
+        bar.showMessage(text, 15000)
+    else:
+        session.notify(mw, text, True)
+
+
+def save_then(mw: Any, then: Callable[[], None], not_written: str = "") -> None:
     """Flush the editor and save the project with the app's own save; run ``then()`` only if the save succeeded.
 
     The files on disk are what a package zips and what the next start reads; the repo folder must never get ahead
-    of them."""
+    of them. ``not_written`` names what the failure left undone. The save holds the busy flag until it ends."""
+    if session.refuse_if_busy(mw):
+        return
     flush_editor(mw)
     done: List[bool] = []
+    session.set_busy(mw, True)
 
     def finished(success: bool = False, *_details: Any) -> None:
         if done:
             return
         done.append(True)
+        session.set_busy(mw, False)
         if success:
             then()
         else:
-            session.notify(mw, tr("The project could not be saved, so nothing was written to the repo folder."), True)
+            tell_failure(mw, not_written or tr("The project could not be saved, so nothing was written to the "
+                                               "repo folder."))
 
     handler = getattr(mw, "app_action_handler", None)
     if handler is None or not handler.save_data_action(ask_confirmation=False, on_finished_callback=finished):
@@ -82,7 +111,7 @@ def _open(mw: Any):
 
 def get_changes(mw: Any) -> None:
     found = _open(mw)
-    if found is None:
+    if found is None or session.refuse_if_busy(mw):
         return
     project_dir = found[1]
     flush_editor(mw)
@@ -91,10 +120,10 @@ def get_changes(mw: Any) -> None:
     def work(cancelled):
         ctx = session.load_context(project_dir)
         index = build_index(names, snapshot.data, cancelled)
+        base = store.read_base(project_dir)                      # read once: the plan and the write use the same one
         plan = merge.plan_get(snapshot, index, store.read_collab(ctx.repo), store.read_main(ctx.repo, cancelled),
-                              store.read_base(project_dir),
-                              store.reviews_for(store.read_reviews(ctx.repo), ctx.login), cancelled)
-        return ctx, plan, store.read_base(project_dir)
+                              base, store.reviews_for(store.read_reviews(ctx.repo), ctx.login), cancelled)
+        return ctx, plan, base
 
     session.run_repo_call(mw, work, lambda planned: _decide(mw, snapshot, names, *planned),
                           tr("Reading the shared translation…"))
@@ -122,7 +151,9 @@ def _decide(mw: Any, snapshot: Any, names: List[Tuple[str, str]], ctx: session.C
         session.notify(mw, tr("The shared texts could not be applied: {error}").format(error=exc), True)
         return
     base = merge.base_after_get(result, old_base, [(names[b][0], names[b][1], s) for b, s, _t, _o in skipped])
-    save_then(mw, lambda: _write_base(mw, ctx, plan, result, base, len(skipped)))
+    save_then(mw, lambda: _write_base(mw, ctx, plan, applied_result(plan, result, skipped), base, len(skipped)),
+              tr("The project could not be saved, so the new base (base.json) was not written. "
+                 "Get Changes offers the same texts again."))
 
 
 def _write_base(mw: Any, ctx: session.Context, plan: merge.GetPlan, result: merge.GetResult, base: store.Base,
@@ -134,7 +165,7 @@ def _write_base(mw: Any, ctx: session.Context, plan: merge.GetPlan, result: merg
         store.write_base(ctx.project_dir, base)
 
     def done(_value: Any) -> None:
-        text = merge.get_message(plan, result) + (" " + skipped_message(skipped) if skipped else "")
+        text = merge.get_message(plan, result) + (" " + get_skipped_message(skipped) if skipped else "")
         session.notify(mw, text, detail=rejected_details(plan))
 
     session.run_repo_call(mw, work, done, tr("Saving the new base…"), guard)
@@ -151,10 +182,14 @@ def rejected_details(plan: merge.GetPlan) -> str:
 # ------------------------------------------------------------------ Send
 
 def send_changes(mw: Any) -> None:
+    """Save the project first: the inbox is built from the texts, and a crash must not lose what was sent."""
     found = _open(mw)
     if found is None:
         return
-    project_dir = found[1]
+    save_then(mw, lambda: _send(mw, found[1]), tr("The project could not be saved, so nothing was sent."))
+
+
+def _send(mw: Any, project_dir: Any) -> None:
     flush_editor(mw)
     snapshot, names = take_snapshot(mw)
     guard = session.WriteGuard()

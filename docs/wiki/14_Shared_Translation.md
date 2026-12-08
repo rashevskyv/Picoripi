@@ -49,9 +49,20 @@ Open the project and choose **Tools → Shared Translation → Share Project…*
 | Members | One row per person: **Login** and **Role**. The first row is you, the owner. **Add member**, **Remove member**. |
 | Extra folders with fonts and text textures | **Add folder…**. For fonts and textures that live outside the project's source folder. |
 
-Press **Create Package…** and choose a `.zip` name. Picoripi saves the project, writes the repo folder, then the
-package. A new repo folder gets revision 1. A repo folder you shared before is published again only when you changed the
-members or the addresses. A repo folder that belongs to another owner or another project is refused.
+Press **Create Package…** and choose a `.zip` name. Picoripi saves the project first; if the save fails, nothing is
+written. Then it checks the repo folder. The folder must be empty (or missing), or already be a repo folder of this
+project: the same owner and the same game text. A folder with other files, a folder inside the project, source or
+translation folder, and a folder that holds one of them are refused. The check uses the game text, not a project id.
+
+- A new repo folder gets revision 1 at once, without a question.
+- A repo folder you shared before is published again when you changed the members or the addresses.
+- If your project has texts that the repo folder does not have yet, Picoripi asks first: "The repo folder is at
+  revision N. Your project has texts that are not published yet. Creating the package publishes revision N+1 first."
+  Answer No and nothing is written.
+- If nothing changed, nothing is published and the message says so.
+
+The message says what was published. If the package cannot be made after the publish, the message says that the repo
+folder was updated. Extra folders go into the package as `fonts/extra<N>`.
 
 **The package is private. Never publish it.** Give it only to your members. It holds the original text, because the
 member needs it to translate.
@@ -76,17 +87,19 @@ Choose **Tools → Shared Translation → To Review…**. The window reads every
 | Column | Meaning |
 |---|---|
 | Row | Block and row number |
-| Member | Who sent it. "conflict" if your text changed since the member started. "approved by" if a moderator pre-approved it. |
-| Was | The shared text the member started from |
+| Member | Who sent it. "approved by" if a moderator pre-approved it. |
+| Status | "conflict" (the row is tinted) when your text changed since the member started |
 | Yours now | Your text in the project |
 | Proposal | The member's text |
-| Problems | Checks of the proposal by the game plugin: tags, width, window layout |
+| Problems | The checks of the editor's issue scan for the proposal (tags, width, line count and the plugin's other checks), "too long for the window" and "the window layout is not verified". Filled in slices for the rows that show; the project is not changed. |
 
 - **Conflicts only** shows just the rows where your text and the member's start text differ.
 - Double-click a row: the main editor jumps to it. Select a row to read the whole strings below the table.
-- **Accept** puts the proposal into your project (one undo step).
+- **Accept** puts the proposal into your project (one undo step). A row that changed in your project meanwhile is left
+  alone and reported; the message counts only the rows that were written.
 - **Reject…** asks for a reason. The member sees it at the next **Get Changes**.
-- **Edit…** lets you change the text, then accepts it. The member sees "Accepted with an edit."
+- **Edit…** lets you change the text, then accepts it. The member sees "Accepted with an edit." The decision is kept only
+  when the text was written; a row that changed meanwhile records nothing.
 - A proposal that equals your text, or that you rejected before, is not listed. The status line counts both.
 
 **Members.** Edit logins and roles. This tab is the owner's.
@@ -96,7 +109,11 @@ a row that is not in this project, an original text that differs. Skipped data i
 
 Accept and Reject change nothing in the repo folder. **Publish** writes the current project texts, the member list and
 your rejections to the repo folder as a new revision, after a question. **Nothing is written to the repo folder until
-you press Publish.** Publish saves the project first.
+you press Publish.** Publish saves the project first. Your rejections and approvals wait in `collab/decisions.json` in the
+project folder until then.
+
+Only one shared-translation operation runs at a time. While one runs, the menu items and the window buttons are off; a
+second request is refused with a message.
 
 ## Member: join, get and send
 
@@ -104,16 +121,17 @@ you press Publish.** Publish saves the project first.
    list), **Package file**, **Repo folder** and **New project folder** (new or empty), then press **Join**. The project
    opens like any other.
 2. Translate as usual.
-3. **Send My Changes** writes your changes to your file in the repo folder. It sends every row that differs from the
-   shared text you last got, except texts the owner already rejected. The next Send replaces the file. Observers cannot
-   send.
+3. **Send My Changes** saves the project, then writes your changes to your file in the repo folder. It sends every row that differs from the
+   shared text you last got, except texts the owner already rejected. The next Send replaces the file. With no changes,
+   the message says "You have no changes to send." Observers cannot send.
 4. **Get Changes** reads the published texts. Picoripi saves the project first. Rows you did not change take the shared
-   text. A row that you and the owner changed differently opens the **Shared Translation Conflicts** window: choose
-   **Keep my text:** or **Take the shared text:** for each row. Cancel changes nothing. A row that changed while the
-   window was open is skipped, and the message says so.
+   text. A row that you and the owner changed differently opens the **Shared Translation Conflicts** window; each row shows
+   its block name and number. Choose **Keep my text:** or **Take the shared text:** for each row. Cancel changes
+   nothing. A row that changed while Get ran is left alone and offered again by the next Get; the message says so.
+   If the project cannot be saved after the texts went in, the status bar says that the new base was not written.
 
-The message after Get counts the rows taken, the conflicts kept and replaced, and rows skipped because they are not in
-your project. It also says how many of your changes the owner **accepted** (the shared text now equals yours) and
+The message after Get counts the rows taken, the conflicts kept and replaced (only rows that were written), and rows
+skipped because they are not in your project. It also says how many of your changes the owner **accepted** (the shared text now equals yours) and
 how many were **rejected**, and it lists each rejected row with the owner's reason. A rejected text stays in your
 project; change it and Send again.
 

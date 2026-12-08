@@ -276,7 +276,7 @@ def test_clean_raw_archive_imports(tmp_path):
 
 @pytest.mark.parametrize("name", ["../evil.txt", "/abs.txt", "C:/x", "C:\\x", "source/../../evil", "unknown/file.txt",
                                   "source", "manifest.json/x", "source//x", "source/con.txt", "source/NUL",
-                                  "source/Aux.dat", "source/a.", "source/a ", "source/a:b", "glossary/series/x.json",
+                                  "source/Aux.dat", "source/COM¹.txt", "source/lpt²", "source/a.", "source/a ", "source/a:b", "glossary/series/x.json",
                                   "textures/../../x"])
 def test_hostile_names_are_refused(tmp_path, name):
     refused(tmp_path, raw_archive(tmp_path / "bad.zip", ["source/a.txt", name]), "not allowed")
@@ -405,3 +405,30 @@ def test_series_glossaries_travel_and_resolve_inside_the_member_project(tmp_path
     assert len(chain) == 2 and all(Path(p).resolve().is_relative_to(member.resolve()) for p in chain)
     assert [p.read_bytes() for p in chain] == [p.read_bytes() for p in owner_chain]
     assert not (tmp_path / "member" / "_glossary").exists()
+
+
+# ------------------------------------------------------------------ final review
+
+def test_a_walk_root_inside_local_state_is_refused_and_a_hidden_root_is_skipped(tmp_path):
+    owner = Owner(tmp_path)
+    (owner.dir / "collab").mkdir()
+    (owner.dir / "collab" / "config.json").write_text(SECRET, encoding="utf-8")
+    with pytest.raises(RepoError, match="local state"):
+        owner.export(tmp_path / "a.zip", extra={"fonts": [owner.dir / "collab"]})
+    hidden = tmp_path / ".hidden_fonts"
+    hidden.mkdir()
+    (hidden / "x.bfn").write_bytes(b"x")
+    assert not [n for n in owner.names(tmp_path / "b.zip", extra={"fonts": [hidden]}) if "extra0" in n]
+
+
+def test_a_package_json_is_capped_by_what_is_read_not_by_its_header(tmp_path, monkeypatch):
+    zip_path = raw_archive(tmp_path / "p.zip")
+    monkeypatch.setattr(store, "MAX_INBOX_BYTES", 20)
+    refused(tmp_path, zip_path, "too large")
+
+
+def test_a_deeply_nested_json_is_refused_not_crashed(tmp_path):
+    zip_path = tmp_path / "deep.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("manifest.json", "[" * 200_000)
+    refused(tmp_path, zip_path, "cannot be read")

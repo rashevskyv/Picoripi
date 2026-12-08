@@ -1,5 +1,6 @@
 """Shared translation, Qt layer: Get, Send, the review window, Share, Join and the worker lifecycle."""
 import json
+import sys
 import threading
 import zipfile
 from pathlib import Path
@@ -416,6 +417,7 @@ def test_share_creates_the_repo_at_revision_one_and_a_package(qtbot, tmp_path, s
 
     dialog.create()                                      # again: nothing changed, so nothing is published
     assert "nothing was published" in said[-1] and store.read_collab(repo)["revision"] == 1
+    assert "The repo folder was empty: published revision 1." not in said[-1]
 
 
 def test_join_imports_the_package_and_opens_the_project(qtbot, tmp_path, said, monkeypatch):
@@ -527,19 +529,19 @@ def _dialog(qtbot, window, repo, monkeypatch, target):
     return dialog
 
 
-def test_share_refuses_the_repo_folder_of_another_project(qtbot, tmp_path, said, monkeypatch):
-    a, b = Window(tmp_path / "a"), Window(tmp_path / "b")            # the same game text, two projects
+def test_share_decides_by_fingerprint_not_by_a_project_id_that_changes_at_every_load(qtbot, tmp_path, said, monkeypatch):
+    a, b = Window(tmp_path / "a"), Window(tmp_path / "b")            # the same game text; a project file without an id
     qtbot.addWidget(a)
     qtbot.addWidget(b)
     repo = tmp_path / "repo"
     _dialog(qtbot, a, repo, monkeypatch, tmp_path / "a.zip").create()
-    before = {f: f.read_bytes() for f in repo.rglob("*.json")}
+    b.project_manager.project.id = "another-id-after-a-reload"
 
-    _dialog(qtbot, b, repo, monkeypatch, tmp_path / "b.zip").create()
+    again = _dialog(qtbot, b, repo, monkeypatch, tmp_path / "b.zip")
+    again.members.removeRow(again.members.rowCount() - 1)
+    again.create()
 
-    assert "another project" in said[-1]
-    assert {f: f.read_bytes() for f in repo.rglob("*.json")} == before
-    assert not (b.project_dir / "collab" / "config.json").exists() and not (tmp_path / "b.zip").exists()
+    assert "is ready" in said[-1] and (tmp_path / "b.zip").is_file()
 
 
 def test_share_refuses_a_repo_folder_with_other_game_text(qtbot, tmp_path, said, monkeypatch):
@@ -566,7 +568,7 @@ def test_get_writes_the_base_only_after_a_successful_save(world):
     sync.get_changes(world.member)
 
     assert world.member.saver.calls == 1 and store.read_base(world.member.project_dir).revision == 1
-    assert "could not be saved" in world.said[-1]
+    assert "could not be saved" in world.said[-1] and "base.json" in world.said[-1]
     world.member.saver.ok = True
     sync.get_changes(world.member)                     # the texts are in memory: nothing new to take, base moves
     assert store.read_base(world.member.project_dir).revision == 2 and world.member.saver.base_at_save[-1] == 1
@@ -599,7 +601,7 @@ def test_a_row_that_changed_after_the_snapshot_is_left_alone_by_get(world):
     sync.get_changes(world.member)
 
     assert world.member.data_processor.calls == []
-    assert "1 rows changed meanwhile" in world.said[-1]
+    assert "1 rows were changed in your project while Get ran" in world.said[-1] and "reload" not in world.said[-1]
     base = store.read_base(world.member.project_dir)
     assert base.revision == 2 and base.value(("Shared/message.msbt", "message", 0)) is None   # the old base value
 
@@ -656,15 +658,21 @@ def test_a_demoted_owner_is_refused_by_the_core(world, qtbot):
     assert world.said[-1] == "Only the owner can publish." and store.read_collab(world.repo)["revision"] == 1
 
 
-def test_a_reload_while_busy_waits_and_never_starts_a_second_read(world, qtbot):
+def test_a_reload_while_busy_waits_and_runs_when_the_operation_ends(world, qtbot, monkeypatch):
     window = _open(world, qtbot)
+    loads = []
+    real = review_window.load_review
+    monkeypatch.setattr(review_window, "load_review", lambda *a, **k: loads.append(1) or real(*a, **k))
     window._busy = True
 
     window.reload()
     review_window.open_review(world.owner)            # an open window is raised, not reloaded under a running job
+    assert window._reload_wanted and loads == []
 
-    assert window._reload_wanted
     window._busy = False
+    window._start(lambda _cancelled: "x", lambda _v: None, "x")      # any operation ends: the wanted reload runs
+
+    assert loads == [1] and not window._reload_wanted
 
 
 def test_the_write_guard_stops_a_cancel_before_the_first_write_only():
@@ -674,6 +682,19 @@ def test_the_write_guard_stops_a_cancel_before_the_first_write_only():
     assert not guard.writing
     guard.begin_write(lambda: False)
     assert guard.writing
+
+
+def test_the_write_guard_decides_a_race_one_way_only():
+    cancel_first = session.WriteGuard()
+    assert cancel_first.request_cancel() is True            # the user won: the worker must not write
+    with pytest.raises(Cancelled):
+        cancel_first.begin_write(lambda: False)
+    assert not cancel_first.writing
+    write_first = session.WriteGuard()
+    write_first.begin_write(lambda: False)
+    assert write_first.request_cancel() is False            # the worker won: the cancel is refused
+    write_first.begin_write(lambda: True)                   # a second call in the same operation is no new start
+    assert write_first.writing
 
 
 def test_a_cancel_after_the_first_write_still_reports_the_result(qtbot, said, monkeypatch):
@@ -691,7 +712,10 @@ def test_a_cancel_after_the_first_write_still_reports_the_result(qtbot, said, mo
     session.run_repo_call(window, work, results.append, "x", guard)
     try:
         assert started.wait(5)
-        window.findChild(QProgressDialog).findChild(QPushButton).click()        # Cancel
+        progress = window.findChild(QProgressDialog)
+        progress.findChild(QPushButton).click()        # Cancel
+        assert progress.isVisible() and progress.labelText() == "Finishing…"      # the window stays until the result
+        assert progress.findChild(QPushButton) is None
     finally:
         release.set()
 
@@ -875,3 +899,239 @@ def test_send_with_nothing_to_send_says_so(world):
 
     assert world.said[-1] == "You have no changes to send."
     assert (world.repo / "inbox" / "olena.json").is_file()
+
+
+# ------------------------------------------------------------------ final fix round
+
+def test_edit_of_a_row_that_changed_records_no_decision(world, qtbot, monkeypatch):
+    _proposals(world)
+    window = _open(world, qtbot)
+    monkeypatch.setattr(review_window.QInputDialog, "getMultiLineText", lambda *a, **k: ("Здоров", True))
+    world.owner.data_processor.drift[(0, 0)] = "typed meanwhile"
+
+    _select(window, 0)
+    window.edit_button.click()
+
+    assert world.owner.data_processor.calls == []
+    assert store.read_decisions(world.owner.project_dir).rejected == {}      # no "Accepted with an edit."
+    assert window.model.rowCount() == 2
+
+
+def test_accept_counts_only_the_rows_that_were_applied(world, qtbot, monkeypatch):
+    _proposals(world)
+    window = _open(world, qtbot)
+    status = []
+    monkeypatch.setattr(window, "_say", status.append)
+    world.owner.data_processor.drift[(0, 0)] = "typed meanwhile"
+
+    window.table.selectAll()
+    window.accept_button.click()
+
+    assert [c[:3] for c in world.owner.data_processor.calls] == [(0, 2, "Бувай")]
+    assert any(s.startswith("Accepted 1.") for s in status) and not any(s.startswith("Accepted 2.") for s in status)
+
+
+def test_one_operation_at_a_time(world, qtbot, said):
+    window = _open(world, qtbot)
+    session.set_busy(world.member, True)
+
+    sync.get_changes(world.member)
+    sync.send_changes(world.member)
+    share_dialog.share_project(world.member)
+    join_dialog.join_translation(world.member)
+
+    assert world.said[-4:] == [world.said[-1]] * 4 and world.said[-1].startswith("Another shared-translation operation")
+    assert world.member.data_processor.calls == [] and world.member.saver.calls == 0
+    session.set_busy(world.member, False)
+
+    session.set_busy(world.owner, True)                     # the review window's buttons are off while any job runs
+    window._set_busy(False)
+    assert not window.accept_button.isEnabled() and not window.publish_button.isEnabled()
+    session.set_busy(world.owner, False)
+    window._set_busy(False)
+    assert window.accept_button.isEnabled()
+
+
+def test_the_busy_flag_is_cleared_after_a_success_a_refusal_and_a_crash(world):
+    ok, refusal, crash = [], [], []
+
+    def refuse(_cancelled):
+        raise session.RepoError("no")
+
+    def explode(_cancelled):
+        raise RuntimeError("boom")
+    session.run_repo_call(world.owner, lambda _c: 1, ok.append, "x")
+    assert session.busy(world.owner) is False and ok == [1]
+    session.run_repo_call(world.owner, refuse, refusal.append, "x")
+    assert session.busy(world.owner) is False and refusal == []
+    session.run_repo_call(world.owner, explode, crash.append, "x")
+    assert session.busy(world.owner) is False and world.said[-1] == "The operation failed; see the log."
+
+
+def test_the_menu_is_off_while_an_operation_runs(qtbot, tmp_path, said):
+    from PyQt6.QtWidgets import QMenu
+    window = Window(tmp_path / "w")
+    qtbot.addWidget(window)
+    store.write_config(window.project_dir, str(tmp_path / "repo"), "boss")
+    menu.install_menu(window, QMenu(window))
+    session.set_busy(window, True)
+
+    menu.refresh(window)
+
+    assert not any(a.isEnabled() for a in window.shared_actions.values())
+
+
+def test_a_cancel_that_wins_the_race_writes_nothing_and_frees_the_busy_flag(qtbot, said, monkeypatch):
+    from PyQt6.QtWidgets import QProgressDialog, QPushButton
+    monkeypatch.setattr(app_mode, "headless", False)
+    window = QWidget()
+    qtbot.addWidget(window)
+    guard, started, release, wrote = session.WriteGuard(), threading.Event(), threading.Event(), []
+
+    def work(cancelled):
+        started.set()
+        release.wait(10)
+        guard.begin_write(cancelled)
+        wrote.append(1)
+    session.run_repo_call(window, work, lambda _v: None, "x", guard)
+    try:
+        assert started.wait(5)
+        window.findChild(QProgressDialog).findChild(QPushButton).click()
+        assert session.busy(window) is False
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not thread_utils._running, timeout=5000)
+
+    assert wrote == []
+
+
+def _create(qtbot, window, repo, monkeypatch, name):
+    dialog = _dialog(qtbot, window, repo, monkeypatch, window.project_dir.parent / name)
+    dialog.members.removeRow(dialog.members.rowCount() - 1)
+    dialog.create()
+    return dialog
+
+
+def test_share_refuses_a_non_empty_folder_that_is_not_a_repo_folder(qtbot, tmp_path, said, monkeypatch):
+    window = Window(tmp_path / "a")
+    qtbot.addWidget(window)
+    repo = tmp_path / "docs"
+    repo.mkdir()
+    (repo / "mine.txt").write_text("keep", encoding="utf-8")
+
+    _dialog(qtbot, window, repo, monkeypatch, tmp_path / "a.zip").create()
+
+    assert "not empty" in said[-1] and [p.name for p in repo.iterdir()] == ["mine.txt"] and not (tmp_path / "a.zip").exists()
+
+
+@pytest.mark.parametrize("where", ["inside the project", "holds the project", "inside the source folder"])
+def test_share_refuses_a_repo_folder_that_overlaps_the_project(qtbot, tmp_path, said, monkeypatch, where):
+    window = Window(tmp_path / "a")
+    qtbot.addWidget(window)
+    repo = {"inside the project": tmp_path / "a" / "repo", "holds the project": tmp_path,
+            "inside the source folder": tmp_path / "a" / "src" / "repo"}[where]
+
+    _dialog(qtbot, window, repo, monkeypatch, tmp_path / "out" / "a.zip").create()
+
+    assert "overlap" in said[-1] and not (tmp_path / "out" / "a.zip").exists()
+    assert not (repo / "collab.json").exists() and not (window.project_dir / "collab").exists()
+
+
+def test_a_project_ahead_of_the_repo_folder_asks_before_publishing(world, qtbot, monkeypatch):
+    asked = []
+    answer = [False]
+    monkeypatch.setattr(session, "confirm", lambda parent, text: asked.append(text) or answer[0])
+    world.owner.edit(NAMES[0], 0, "Привіт")                   # not published yet
+
+    _create(qtbot, world.owner, world.repo, monkeypatch, "one.zip")
+    assert asked == ["The repo folder is at revision 1. Your project has texts that are not published yet. "
+                     "Creating the package publishes revision 2 first."]
+    assert store.read_collab(world.repo)["revision"] == 1 and not (world.tmp / "one.zip").exists()
+
+    answer[0] = True
+    _create(qtbot, world.owner, world.repo, monkeypatch, "two.zip")
+    assert store.read_collab(world.repo)["revision"] == 2 and (world.tmp / "two.zip").is_file()
+    assert "Published revision 2." in world.said[-1]
+    assert store.read_main(world.repo)["Shared/message.msbt"]["message"][0][1] == "Привіт"
+
+    asked.clear()
+    _create(qtbot, world.owner, world.repo, monkeypatch, "three.zip")       # clean now: no question
+    assert asked == [] and "nothing was published" in world.said[-1]
+
+
+def test_the_first_publish_of_an_empty_folder_asks_nothing(qtbot, tmp_path, said, monkeypatch):
+    window = Window(tmp_path / "a")
+    qtbot.addWidget(window)
+    monkeypatch.setattr(session, "confirm", lambda parent, text: pytest.fail("asked"))
+
+    _dialog(qtbot, window, tmp_path / "repo", monkeypatch, tmp_path / "a.zip").create()
+
+    assert store.read_collab(tmp_path / "repo")["revision"] == 1
+
+
+def test_get_counts_leave_out_the_rows_that_were_skipped(world):
+    world.owner.edit(NAMES[0], 0, "Один")
+    world.owner.edit(NAMES[0], 1, "Два")
+    core_publish(world.owner, world.repo)
+    world.member.data_processor.drift[(0, 0)] = "typed meanwhile"
+
+    sync.get_changes(world.member)
+
+    assert "1 texts taken" in world.said[-1] and "1 rows were changed in your project" in world.said[-1]
+
+
+def test_get_reads_base_json_once_and_a_failed_save_does_not_open_a_second_dialog(world, qtbot, monkeypatch):
+    from PyQt6.QtWidgets import QStatusBar
+    world.owner.edit(NAMES[0], 0, "Привіт")
+    core_publish(world.owner, world.repo)
+    reads = []
+    real = store.read_base
+    def counting(folder):
+        if sys._getframe(1).f_code.co_filename.endswith("sync.py"):        # not the test doubles' own reads
+            reads.append(1)
+        return real(folder)
+    monkeypatch.setattr(store, "read_base", counting)
+    bar = QStatusBar()
+    qtbot.addWidget(bar)
+    world.member.statusBar = lambda: bar
+    world.member.saver.ok = False
+    before = len(world.said)
+
+    sync.get_changes(world.member)
+
+    assert len(reads) == 1 and len(world.said) == before          # no message box: the save showed its own
+    assert "base.json" in bar.currentMessage()
+
+
+def test_send_saves_the_project_first_and_stops_when_that_fails(world):
+    world.member.edit(NAMES[0], 0, "Привіт")
+    world.member.saver.ok = False
+
+    sync.send_changes(world.member)
+
+    assert world.member.saver.calls == 1 and not (world.repo / "inbox" / "olena.json").exists()
+    assert world.said[-1] == "The project could not be saved, so nothing was sent."
+    world.member.saver.ok = True
+    sync.send_changes(world.member)
+    assert world.member.saver.calls == 2 and "Sent 1 changes" in world.said[-1]
+
+
+def test_the_problems_column_uses_the_scan_without_changing_the_project(world, qtbot):
+    calls = []
+    problems = {"TAG_WARNING": {"name": "Tag warning"}}
+
+    class Scan:
+        def analyze_text(self, block, string, text, original):
+            calls.append((block, string, text))
+            return [{"TAG_WARNING"}, set()]
+    world.owner.issue_scan_handler = Scan()
+    world.owner.current_game_rules = SimpleNamespace(get_problem_definitions=lambda: problems)
+    world.owner.data_store.problems_per_subline = {}
+    world.member.edit(NAMES[0], 0, "Привіт")
+    sync.send_changes(world.member)
+    window = _open(world, qtbot)
+    index = window.model.index(0, review_window.PROBLEMS)
+
+    qtbot.waitUntil(lambda: "Tag warning" in (window.model.data(index) or ""), timeout=3000)
+
+    assert calls == [(0, 0, "Привіт")] and world.owner.data_store.problems_per_subline == {}

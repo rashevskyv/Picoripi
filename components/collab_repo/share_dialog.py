@@ -5,6 +5,7 @@ Publish only when the owner changed the member list or the repository addresses;
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -18,7 +19,7 @@ from PyQt6.QtWidgets import (
 from components.collab_repo import session
 from components.collab_repo.sync import save_then
 from core.collab.repo import merge, package, store
-from core.collab.repo.rows import Cancelled, RepoError, build_index, sanitize_login, take_snapshot
+from core.collab.repo.rows import RepoError, build_index, sanitize_login, take_snapshot
 from core.i18n import tr
 from utils.thread_utils import safe_shutdown_thread
 from core.collab.repo.store import Member
@@ -78,52 +79,92 @@ class MembersTable(QTableWidget):
         return out
 
 
-def create_package(project: Any, project_dir: Path, snapshot: Any, names: Any, spec: Dict[str, Any],
-                   cancelled, guard: session.WriteGuard) -> str:
-    """Worker: initialise or update the repo folder, then write the package. Returns what was done."""
+@dataclass
+class CreatePlan:
+    """What Create will do, worked out without a write. ``publish`` is ``None`` when the repo folder is up to date."""
+
+    spec: Dict[str, Any]
+    publish: Optional[merge.PublishPlan]
+    old_revision: Optional[int]                  # ``None``: the repo folder is not initialised yet
+    texts_ahead: bool = False                    # the project has texts that the repo folder does not have
+
+
+def _nested(a: Path, b: Path) -> bool:
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def check_repo_folder(repo: Path, project: Any, project_dir: Path) -> None:
+    """A repo folder is empty (or missing), or it already is a repo folder; it never overlaps the project's folders."""
+    meta = getattr(project, "metadata", None) or {}
+    here = repo.resolve()
+    for folder in (project_dir, meta.get("source_path"), meta.get("translation_path")):
+        if folder and _nested(here, Path(folder).resolve()):
+            raise RepoError(tr("The repo folder '{repo}' and the folder '{folder}' of the project overlap. "
+                               "Choose a separate folder.").format(repo=repo, folder=folder))
+    if repo.is_file():
+        raise RepoError(tr("The repo folder is a file."))
+    if repo.is_dir() and not (repo / "collab.json").is_file() and any(repo.iterdir()):
+        raise RepoError(tr("The folder '{repo}' is not empty and is not a repo folder. Choose an empty folder."
+                           ).format(repo=repo))
+
+
+def plan_create(project: Any, project_dir: Path, snapshot: Any, names: Any, spec: Dict[str, Any],
+                cancelled) -> CreatePlan:
+    """Worker: check the repo folder and work out the Publish it needs. Writes nothing."""
     repo, login = Path(spec["repo"]), spec["login"]
     index = build_index(names, snapshot.data, cancelled)
+    # The project id is not compared: a project file without one gets a new id at every load. The fingerprint of
+    # the game text decides whether a repo folder belongs to this project.
     meta = {"id": getattr(project, "id", "") or "", "name": project.name, "plugin": project.plugin_name or ""}
     members: List[Member] = spec["members"]
     store.check_members(members)
     if members[0].login.lower() != login.lower() or members[0].role != "owner":
         raise RepoError(tr("The first member must be the owner."))
-    done = ""
+    check_repo_folder(repo, project, project_dir)
     if not (repo / "collab.json").is_file():
         plan = merge.plan_publish(snapshot, index, session.file_role(members, login), members, meta, None, {},
                                   store.Decisions(), cancelled)
         plan.collab["repos"] = spec["repos"]
-        guard.begin_write(cancelled)
-        merge.write_publish(repo, project_dir, plan)
-        done = tr("The repo folder was empty: published revision 1.")
+        return CreatePlan(spec, plan, None)
+    old, old_members = store.read_collab(repo), store.read_members(repo)
+    if next(m for m in old_members if m.role == "owner").login.lower() != login.lower():
+        raise RepoError(tr("This repo folder belongs to another owner."))
+    if old["source_fingerprint"] != index.fingerprint():
+        raise RepoError(tr("This repo folder belongs to another project. Choose an empty folder or the folder "
+                           "of this project."))
+    plan = merge.plan_publish(snapshot, index, session.file_role(old_members, login), members, meta, old,
+                              store.read_reviews(repo), store.read_decisions(project_dir), cancelled)
+    plan.collab["repos"] = spec["repos"]
+    texts_ahead = plan.base.files != store.main_values(store.read_main(repo, cancelled))
+    same_members = sorted((m.login.lower(), m.role) for m in old_members) == sorted(
+        (m.login.lower(), m.role) for m in members)
+    publish = plan if texts_ahead or not same_members or old["repos"] != spec["repos"] else None
+    return CreatePlan(spec, publish, old["revision"], texts_ahead)
+
+
+def write_create(project: Any, project_dir: Path, plan: CreatePlan, cancelled, guard: session.WriteGuard) -> str:
+    """Worker: the Publish of ``plan`` (if any), the link to the repo folder and the package. Returns what was done."""
+    spec = plan.spec
+    repo = Path(spec["repo"])
+    now = store.read_collab(repo)["revision"] if (repo / "collab.json").is_file() else None
+    if now != plan.old_revision:
+        raise RepoError(tr("The repo folder changed meanwhile. Create the package again."))
+    guard.begin_write(cancelled)                 # the first write of this operation
+    if plan.publish is not None:
+        merge.write_publish(repo, project_dir, plan.publish)
+        revision = plan.publish.collab["revision"]
+        done = (tr("The repo folder was empty: published revision 1.") if plan.old_revision is None
+                else tr("Published revision {revision}.").format(revision=revision))
     else:
-        old, old_members = store.read_collab(repo), store.read_members(repo)
-        if next(m for m in old_members if m.role == "owner").login.lower() != login.lower():
-            raise RepoError(tr("This repo folder belongs to another owner."))
-        if old["source_fingerprint"] != index.fingerprint() or old["project"].get("id") != meta["id"]:
-            raise RepoError(tr("This repo folder belongs to another project. Choose an empty folder or the folder "
-                               "of this project."))
-        same_members = sorted((m.login.lower(), m.role) for m in old_members) == sorted(
-            (m.login.lower(), m.role) for m in members)
-        if same_members and old["repos"] == spec["repos"]:
-            done = tr("The repo folder is at revision {revision}; nothing changed, so nothing was published.").format(
-                revision=old["revision"])
-        else:
-            plan = merge.plan_publish(snapshot, index, session.file_role(old_members, login), members, meta, old,
-                                      store.read_reviews(repo), store.read_decisions(project_dir), cancelled)
-            plan.collab["repos"] = spec["repos"]
-            guard.begin_write(cancelled)
-            merge.write_publish(repo, project_dir, plan)
-            done = tr("The member list or the addresses changed: published revision {revision}.").format(
-                revision=plan.collab["revision"])
-    guard.begin_write(cancelled)
-    store.write_config(project_dir, str(repo), login)
+        done = tr("The repo folder is at revision {revision}; nothing changed, so nothing was published.").format(
+            revision=plan.old_revision)
+    store.write_config(project_dir, str(repo), spec["login"])
     collab = store.read_collab(repo)
     base = store.Base(collab["revision"], store.main_values(store.read_main(repo, cancelled)))
     try:
         package.export_package(spec["target"], project, project_dir, collab, base, {"fonts": spec["extra"]}, cancelled)
-    except Cancelled:                    # the repo folder was already written: say so
-        return tr("{done} The package was not created (cancelled).").format(done=done)
+    except RepoError as exc:                     # the repo folder was already written: say what was done
+        raise RepoError(tr("{done} The package was not created: {reason}").format(done=done, reason=exc)) from exc
     return tr("{done} The package {name} is ready. Do not publish it.").format(done=done, name=Path(spec["target"]).name)
 
 
@@ -196,7 +237,7 @@ class ShareDialog(QDialog):
         self.members.set_members([Member(self.login.text().strip() or "owner", "owner")])
         self._worker = None
         if session.is_shared(self._dir):
-            self._worker = session.run_in_background(self, self._read_link, self._linked)
+            self._worker = session.run_in_background(self, self._read_link, self._linked, self._mw)
 
     def _read_link(self, _cancelled):
         ctx = session.load_context(self._dir)
@@ -221,6 +262,8 @@ class ShareDialog(QDialog):
 
     def done(self, result: int) -> None:
         if self._worker is not None and not sip.isdeleted(self._worker):
+            if self._worker.isRunning():
+                session.set_busy(self._mw, False)          # its result will not come
             safe_shutdown_thread(self._worker, self._worker, timeout_ms=1000)
         super().done(result)
 
@@ -258,13 +301,26 @@ class ShareDialog(QDialog):
             return
         spec["target"] = target if target.lower().endswith(".zip") else target + ".zip"
         session.remember_login(spec["login"])
-        save_then(self._mw, lambda: self._create(spec))        # the package zips the files on disk
+        save_then(self._mw, lambda: self._create(spec),        # the package zips the files on disk
+                  tr("The project could not be saved, so the package was not created."))
 
     def _create(self, spec: Dict[str, Any]) -> None:
+        """Step 1 in a worker: the plan, no write. Step 2 (``_planned``) asks if the project is ahead, then writes."""
         snapshot, names = take_snapshot(self._mw)
+        project, project_dir = self._project, self._dir
+        session.run_repo_call(
+            self._mw, lambda cancelled: plan_create(project, project_dir, snapshot, names, spec, cancelled),
+            self._planned, tr("Checking the repo folder…"))
+
+    def _planned(self, plan: CreatePlan) -> None:
+        if plan.texts_ahead and plan.publish is not None and not session.confirm(
+                self, tr("The repo folder is at revision {revision}. Your project has texts that are not published "
+                         "yet. Creating the package publishes revision {next} first.").format(
+                    revision=plan.old_revision, next=plan.publish.collab["revision"])):
+            return
         project, project_dir, guard = self._project, self._dir, session.WriteGuard()
         session.run_repo_call(
-            self._mw, lambda cancelled: create_package(project, project_dir, snapshot, names, spec, cancelled, guard),
+            self._mw, lambda cancelled: write_create(project, project_dir, plan, cancelled, guard),
             self._created, tr("Creating the package…"), guard)
 
     def _created(self, message: str) -> None:
@@ -276,5 +332,7 @@ def share_project(mw: Any) -> None:
     found = session.open_project(mw)
     if found is None:
         session.notify(mw, tr("Open a project first."))
+        return
+    if session.refuse_if_busy(mw):
         return
     ShareDialog(mw, *found).exec()

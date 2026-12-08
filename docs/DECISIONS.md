@@ -1289,13 +1289,34 @@ refused when it differs from `collab.json`. A row whose `src` differs, or whose 
 absent = `null`), `theirs` (main) and `mine` go through `core.companion_strings.sort_phone_edits`: take (mine = base),
 nothing (mine = theirs), conflict (the user picks per row; Cancel changes nothing, `base.json` stays). Texts enter the
 project only through `DataStateProcessor` (undoable) and `base.json` moves after that succeeded. Get saves the project
-first. A row that changed while the conflict window was open is skipped and reported. The message counts taken,
-kept, replaced, accepted and rejected own changes (with the reasons) and skipped rows. Send writes the rows whose text
-value differs from base, minus texts the owner already rejected.
+first. A row that changed while Get ran is skipped (it keeps its old base value, so the next Get offers it again) and
+reported with its own sentence. The message counts taken, kept and replaced rows that were written (disjoint),
+accepted and rejected own changes (with the reasons, block name and row number) and skipped rows. A failed save after
+the texts went in leaves `base.json` alone and the status bar says so (the app's save has shown its own box). Send
+saves the project first, then writes the rows whose text value differs from base, minus texts the owner already
+rejected; with none it says so. The conflict window names each row by block name and row number.
 **Roles** go through `allowed` in `core/collab/roles.py` only: owner = `HOST`; `edit` = may send (owner, moderator,
 translator); `approve` = may pre-approve (owner, moderator); review, Accept, Reject, Edit and Publish are owner only.
 Nothing is written to the repo folder before Publish; the first Share is a Publish of revision 1. Publish and Create
-Package save the project first. Share refuses a repo folder that belongs to another owner or another project.
+Package save the project first. Create is two steps: a worker plans without a write (`plan_create`); if the project has
+texts the repo folder does not have, the GUI asks ("The repo folder is at revision N. Your project has texts that are
+not published yet. Creating the package publishes revision N+1 first."); a second worker writes (`write_create`). A
+clean state and the first init of an empty folder ask nothing. Create refuses a repo folder of another owner or with
+another game-text fingerprint (the project id is not compared: a `.uiproj` without an id gets a new one at every
+load), a non-empty folder without `collab.json`, a folder that is a file, and a folder that overlaps the project,
+source or translation folder in either direction. If the package fails after the Publish, the message says the repo
+folder was updated.
+**One operation at a time.** `mw.shared_busy` is set by every repo read or write (`run_repo_call`,
+`run_in_background(..., mw)`, the save in `save_then`) and cleared on success, refusal, crash and cancel; the five
+menu actions and the review buttons refuse or stay off while it is set. A Cancel is decided with the worker's first
+write under one lock (`WriteGuard`): either nothing is written, or the cancel is refused and the progress window
+shows "Finishing…" until the result arrives.
+**To Review table.** Status column ("conflict", tinted row). The Problems column runs
+`IssueScanHandler.analyze_text` (the scan's own per-string checks, no project state changed) plus the layout-contract
+fit checks, lazily in slices for the rows the view asks for. Accept and Edit write through `apply_rows`; a row that
+changed meanwhile is skipped, only written rows are counted and recorded ("Accepted with an edit." included). Decisions
+live in `collab/decisions.json`: `{"rejected": {login: [{file, block, row, text_hash, reason}]}, "approvals": [{login,
+file, block, row, text_hash}]}`; Publish clears it.
 **The inbox is untrusted input** (it will arrive by pull request). A file is read only when its name = its `login` field
 = a member of `members.json` whose role may edit, it is valid JSON of at most 20 MB with format 1, and the schema is
 exact (texts at most 100,000 characters). Each change must name an existing row with the same `src`; each approval must

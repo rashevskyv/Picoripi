@@ -38,7 +38,8 @@ def refresh(mw: Any) -> None:
     The core stays the authority on roles: a refused role gets the core's message when it acts."""
     found = session.open_project(mw)
     linked = found is not None and session.is_shared(found[1])
-    mw.shared_actions["share"].setEnabled(found is not None)
-    mw.shared_actions["join"].setEnabled(True)
+    idle = not session.busy(mw)                  # one repo operation at a time
+    for name in ("share", "join"):
+        mw.shared_actions[name].setEnabled(idle and (found is not None or name == "join"))
     for name in ("get", "send", "review"):
-        mw.shared_actions[name].setEnabled(linked)
+        mw.shared_actions[name].setEnabled(linked and idle)
