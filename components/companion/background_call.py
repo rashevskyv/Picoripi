@@ -34,6 +34,7 @@ def run_companion_call(
     call: Callable[[Callable[[], bool]], Any],
     on_result: Callable[[Any], None],
     label: Optional[str] = None,
+    title: Optional[str] = None,
 ) -> CompanionCallWorker:
     """Start ``call`` in the background; ``on_result(result)`` runs on the GUI thread unless the user cancelled.
 
@@ -42,7 +43,7 @@ def run_companion_call(
     """
     worker = CompanionCallWorker(call)
     progress = QProgressDialog(label or tr("Contacting Companion server…"), tr("Cancel"), 0, 0, parent)
-    progress.setWindowTitle(tr("Companion Sync"))
+    progress.setWindowTitle(title or tr("Companion Sync"))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     settled = []

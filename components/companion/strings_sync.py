@@ -46,14 +46,18 @@ def _text_box(text: str, parent: QWidget) -> QPlainTextEdit:
 class StringConflictDialog(QDialog):
     """Each row changed on the PC and on the phone: the original and both texts, and a choice of one."""
 
-    def __init__(self, conflicts: List[StringConflict], parent: Optional[QWidget] = None):
+    def __init__(self, conflicts: List[StringConflict], parent: Optional[QWidget] = None, *,
+                 title: Optional[str] = None, intro: Optional[str] = None,
+                 keep_label: Optional[str] = None, take_label: Optional[str] = None):
+        """``title``, ``intro`` and the two labels let another flow (shared translation) reuse the dialog."""
         super().__init__(parent)
-        self.setWindowTitle(tr("Translation Conflicts"))
+        self.setWindowTitle(title or tr("Translation Conflicts"))
         self.resize(700, 520)
         self._groups: Dict[str, QButtonGroup] = {}
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(tr("These rows changed on this PC and on the phone. Choose the text to keep for each "
-                                   "row. Cancel changes nothing: the phone edits stay on the server."), self))
+        layout.addWidget(QLabel(intro or tr("These rows changed on this PC and on the phone. Choose the text to keep "
+                                            "for each row. Cancel changes nothing: the phone edits stay on the server."),
+                                self))
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         body = QWidget()
@@ -64,9 +68,9 @@ class StringConflictDialog(QDialog):
             card_layout.addWidget(QLabel(tr("Original:"), card))
             card_layout.addWidget(_text_box(conflict.original, card))
             group = QButtonGroup(card)
-            pc = QRadioButton(tr("Keep the PC text:"), card)
+            pc = QRadioButton(keep_label or tr("Keep the PC text:"), card)
             pc.setChecked(True)
-            phone = QRadioButton(tr("Take the phone text:"), card)
+            phone = QRadioButton(take_label or tr("Take the phone text:"), card)
             group.addButton(pc, 1)
             group.addButton(phone, 2)
             card_layout.addWidget(pc)
@@ -104,12 +108,12 @@ def project_name(mw: Any) -> Optional[str]:
     return getattr(project, "name", None) if project is not None else None
 
 
-def apply_phone_edits(mw: Any, edits: List[tuple]) -> Set[int]:
+def apply_phone_edits(mw: Any, edits: List[tuple], action_type: str = REMOTE) -> Set[int]:
     """Write phone texts into the project through ``DataStateProcessor``; refresh the blocks they touched."""
     touched: Set[int] = set()
     # ponytail: one pass on the GUI thread; phone edits are few. Slice like the room's join if this ever stalls.
     for block, string, text in edits:
-        mw.data_processor.update_edited_data(block, string, text, action_type=REMOTE, skip_ui_refresh=True)
+        mw.data_processor.update_edited_data(block, string, text, action_type=action_type, skip_ui_refresh=True)
         touched.add(block)
     updater = getattr(mw, "ui_updater", None)
     if updater is not None and touched:

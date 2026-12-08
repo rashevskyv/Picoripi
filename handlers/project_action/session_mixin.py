@@ -174,7 +174,9 @@ class SessionMixin:
         Its own close asks about unsaved glyph edits; when the user cancels there, the window stays open as it was.
         """
         self._close_glossary_of_old_project()
-        editor = getattr(self.mw, '_bfn_editor_window', None)
+        from components.collab_repo.review_window import close_for
+        close_for(self.mw)                         # the To Review window shows the old project's proposals
+        editor =getattr(self.mw, '_bfn_editor_window', None)
         if editor is None:
             return
         try:

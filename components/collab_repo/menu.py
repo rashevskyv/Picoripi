@@ -1,0 +1,44 @@
+"""Tools → Shared Translation: the five actions and which of them the open project allows."""
+from __future__ import annotations
+
+from functools import partial
+from typing import Any, Dict
+
+from PyQt6.QtGui import QAction
+from PyQt6.QtWidgets import QMenu
+
+from components.collab_repo import session
+from components.collab_repo.join_dialog import join_translation
+from components.collab_repo.review_window import open_review
+from components.collab_repo.share_dialog import share_project
+from components.collab_repo.sync import get_changes, send_changes
+from core.i18n import tr
+
+
+def install_menu(mw: Any, tools_menu: QMenu) -> QMenu:
+    """Add the submenu to ``tools_menu``; ``mw.shared_actions`` maps a short name to each action."""
+    menu = tools_menu.addMenu(tr("Shared Translation"))
+    entries = (("share", tr("Share Project…"), share_project), ("join", tr("Join a Translation…"), join_translation),
+               ("get", tr("Get Changes"), get_changes), ("send", tr("Send My Changes"), send_changes),
+               ("review", tr("To Review…"), open_review))
+    actions: Dict[str, QAction] = {}
+    for name, text, handler in entries:
+        action = menu.addAction(text)
+        action.triggered.connect(lambda _checked=False, run=handler: run(mw))
+        actions[name] = action
+    mw.shared_menu, mw.shared_actions = menu, actions
+    menu.aboutToShow.connect(partial(refresh, mw))
+    refresh(mw)
+    return menu
+
+
+def refresh(mw: Any) -> None:
+    """Share needs an open project; Get, Send and To Review need one that is linked to a repo folder.
+
+    The core stays the authority on roles: a refused role gets the core's message when it acts."""
+    found = session.open_project(mw)
+    linked = found is not None and session.is_shared(found[1])
+    mw.shared_actions["share"].setEnabled(found is not None)
+    mw.shared_actions["join"].setEnabled(True)
+    for name in ("get", "send", "review"):
+        mw.shared_actions[name].setEnabled(linked)
