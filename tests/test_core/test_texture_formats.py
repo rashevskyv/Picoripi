@@ -439,6 +439,18 @@ def test_a_switch_2_bntx_reads_and_writes_in_its_own_gob_order():
     assert switch1[0x200:] != make_bntx([("Logo", 0x0B, picture(40, 20))], nvn2=True)[0x200:]
 
 
+def test_a_bntx_lists_its_textures_without_decoding_their_pixels(monkeypatch):
+    data = make_bntx([("Logo", 0x0B, picture(40, 20)), ("Mask", 0x1D, picture(32, 16))])
+    decoded = []
+    real = bntx._decode
+    monkeypatch.setattr(bntx, "_decode", lambda data, texture: decoded.append(texture["name"]) or real(data, texture))
+    textures = bntx.read(data, {})
+    assert [(t.name, t.size) for t in textures] == [("Logo", (40, 20)), ("Mask", (32, 16))]
+    assert decoded == []
+    assert textures[1].image.size == (32, 16) and textures[1].image is textures[1].image
+    assert decoded == ["Mask"]
+
+
 def test_bntx_textures_by_name_and_unsupported_formats_listed():
     data = make_bntx([("Logo", 0x0B, picture(40, 20)), ("Mask", 0x1D, picture(32, 16))])
     bc6 = bytearray(make_bntx([("Bc6", 0x0B, picture(8, 8))]))

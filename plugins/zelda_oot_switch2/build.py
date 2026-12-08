@@ -12,11 +12,15 @@ Hookshot, the game recompiled for Windows, reads the same files: ``build_hooksho
 into a ``romfs`` folder, and a launcher starts Hookshot with that folder over the game's own (``HOS_FS_OVERLAY``)
 in the Russian slot (``HOS_LANGUAGE=ru``), so the Hookshot game folder and its ``language.txt`` stay as they are.
 The launcher also keeps Hookshot itself up to date: ``hookshot_update.ps1`` rebuilds it when a newer release is out.
+Longshot, another Windows recompilation, unpacks the package once into its own ``romfs`` folder, so the package
+build also writes the changed files there (``update_longshot``) for each Longshot build made from this package.
 """
 from __future__ import annotations
 
+import json
 import os
 import posixpath
+import re
 import shutil
 from pathlib import Path
 from typing import Callable, Dict, Optional
@@ -27,6 +31,7 @@ from plugins.common.disc_source import disc_of_source, find_disc_root
 from plugins.common.msbt import Msbt
 from plugins.zelda_totk.restbl import Restbl, grown_like
 from plugins.zelda_totk.tags import to_editor
+from utils.atomic_io import atomic_write_bytes
 
 from . import nup
 from .config import BUILD_TARGET, DICTIONARY_PACK, TARGET_LANGUAGE, TEXT_ARCHIVE_PREFIX
@@ -148,7 +153,7 @@ def build_hookshot(source_dir: str, translation_dir: str, output_dir: str, final
 
 def build_nup(source_dir: str, translation_dir: str, output_dir: str,
               progress: Callable[[int, str], None], is_cancelled: Callable[[], bool],
-              previous_dir: Optional[str] = None) -> Optional[str]:
+              previous_dir: Optional[str] = None, longshot_dirs=()) -> Optional[str]:
     """Write the translated package into ``output_dir`` and return its path (None when cancelled).
 
     When ``previous_dir`` holds the package an earlier build made from the same disc, that package moves into
@@ -163,10 +168,47 @@ def build_nup(source_dir: str, translation_dir: str, output_dir: str,
         record = previous.with_name(previous.name + nup.SOURCE_RECORD)
         os.replace(record, target.with_name(record.name))
         os.replace(previous, target)
-        return nup.update(image, target, changes, progress)
-    need = image.stat().st_size + sum(len(data) for data in changes.values())
-    free = shutil.disk_usage(output_dir).free
-    if free < need:
-        raise ValueError(tr("Not enough free space on {0}: the package needs {1} MB, and {2} MB is free.",
-                            output_dir, str(-(-need // 2**20)), str(free // 2**20)))
-    return nup.write(image, Path(output_dir) / name, changes, progress, is_cancelled)
+        result = nup.update(image, target, changes, progress)
+    else:
+        need = image.stat().st_size + sum(len(data) for data in changes.values())
+        free = shutil.disk_usage(output_dir).free
+        if free < need:
+            raise ValueError(tr("Not enough free space on {0}: the package needs {1} MB, and {2} MB is free.",
+                                output_dir, str(-(-need // 2**20)), str(free // 2**20)))
+        result = nup.write(image, Path(output_dir) / name, changes, progress, is_cancelled)
+    if result and previous_dir and longshot_dirs:
+        update_longshot(longshot_dirs, Path(previous_dir) / name, Path(result).stat().st_size, changes)
+    return result
+
+
+LONGSHOT_MARK = ".longshot_romfs"   # "unpacked by this builder: <package name> <package size>"
+
+
+def update_longshot(data_dirs, package: Path, size: int, changes: Dict[str, bytes]) -> list:
+    """Write the changed files into every Longshot build made from ``package``; returns their folders.
+
+    Longshot (Ocarina of Time recompiled for Windows) unpacks the package once into ``<build>/romfs`` and reads
+    the files from there; its launcher lists the builds and their package in ``<data dir>/builds.json``. The mark
+    gets the new package size, so the launcher sees its romfs as made from this package.
+    """
+    done = []
+    for data_dir in data_dirs:
+        try:
+            builds = json.loads((Path(data_dir) / "builds.json").read_text(encoding="utf-8")).get("builds") or []
+        except (OSError, ValueError):
+            continue
+        for entry in builds:
+            folder = Path(entry.get("folder") or "")
+            if not entry.get("nup") or Path(entry["nup"]).resolve() != package.resolve() \
+                    or not (folder / "romfs").is_dir():
+                continue
+            # ponytail: a file whose edit was undone keeps its old translated copy until Longshot unpacks again
+            for path, data in changes.items():
+                atomic_write_bytes(folder / "romfs" / path.removeprefix("romfs/"), data)
+            mark = folder / LONGSHOT_MARK
+            if mark.is_file():
+                text = mark.read_text(encoding="utf-8")
+                if package.name in text:
+                    atomic_write_bytes(mark, re.sub(r"\d+(\s*)$", rf"{size}\g<1>", text).encode("utf-8"))
+            done.append(str(folder))
+    return done

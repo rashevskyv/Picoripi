@@ -26,6 +26,29 @@ class Texture:
     pixel_format: str
     mipmaps: int = 1
 
+    @property
+    def size(self):
+        """``(width, height)``; a lazy texture knows it without decoding."""
+        return self.image.size
+
+
+class LazyTexture(Texture):
+    """A texture whose image decodes on first use: listing a container of hundreds stays cheap."""
+
+    def __init__(self, name: str, decode, pixel_format: str, mipmaps: int, size):
+        self.name, self.pixel_format, self.mipmaps = name, pixel_format, mipmaps
+        self._decode, self._size, self._image = decode, tuple(size), None
+
+    @property
+    def image(self) -> Image.Image:
+        if self._image is None:
+            self._image = self._decode()
+        return self._image
+
+    @property
+    def size(self):
+        return self._size
+
 
 def _tga():
     from core.texture_formats import tga

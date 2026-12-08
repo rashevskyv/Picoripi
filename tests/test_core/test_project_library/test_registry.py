@@ -124,3 +124,22 @@ def test_a_dry_read_leaves_an_unreadable_registry_where_it_is(tmp_path):
     assert registry.read(tmp_path, set_aside=False)["projects"] == []
     assert path.read_text(encoding="utf-8") == "{ not json"
     assert not path.with_name(path.name + ".unreadable").exists()
+
+
+def test_one_project_reached_through_a_directory_link_is_one_entry(tmp_path):
+    import pytest
+
+    project = _project_file(tmp_path, "Aria")
+    link = tmp_path / "linked_games"
+    try:
+        link.symlink_to(tmp_path / "games", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot create a directory link")
+    through_link = str(link / "Aria" / "picoripi" / "project.uiproj")
+    document = {"version": 1, "folders": [{"id": "f", "name": "Games"}], "view": {}, "settings": {}, "projects": [
+        {"id": "a", "path": project, "project_id": "id-1", "folder_id": None, "last_opened": "2026-01-01T00:00:00"},
+        {"id": "b", "path": through_link, "project_id": "id-1", "folder_id": "f", "last_opened": "2026-02-01T00:00:00"}]}
+    (tmp_path / registry.REGISTRY_FILE_NAME).write_text(json.dumps(document), encoding="utf-8")
+
+    (entry,) = registry.read(tmp_path)["projects"]
+    assert entry["id"] == "a" and entry["folder_id"] == "f" and entry["last_opened"] == "2026-02-01T00:00:00"

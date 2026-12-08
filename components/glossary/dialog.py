@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 from core.glossary_manager import (
     GlossaryEntry,
+    GlossaryManager,
     GlossaryOccurrence,
     possible_duplicate_pairs,
 )
@@ -33,6 +34,7 @@ from utils.window_utils import show_as_independent_window
 from core.i18n import tr
 
 from components.glossary.widgets import (
+    _GamePills,
     _DetailPane,
     _RichTextItemDelegate,
     _VariantItemDelegate,
@@ -180,7 +182,11 @@ class GlossaryDialog(
 
         header = QLabel(tr('Select a term to review occurrences. Double-click an occurrence to jump to the editor.'), self)
         header.setWordWrap(True)
-        layout.addWidget(header)
+        self._game_pills = _GamePills(self)
+        header_row = QHBoxLayout()
+        header_row.addWidget(header)
+        header_row.addWidget(self._game_pills, 1)
+        layout.addLayout(header_row)
 
         search_layout = QHBoxLayout()
         search_layout.addWidget(QLabel(tr('Search:'), self))
@@ -817,6 +823,13 @@ class GlossaryDialog(
             self._outer_layout.addWidget(self._series_tabs)
         for page, label in pages:
             self._series_tabs.addTab(page, label)
+
+    def set_game_status(self, games: Dict[str, str]) -> None:
+        """Where a series term is used: canonical key -> [(game, mentions, not reviewed)], shown as pills on top."""
+        self._game_status = dict(games)
+        entry = getattr(self, "_current_entry", None)
+        self._game_pills.set_games(
+            self._game_status.get(GlossaryManager.canonical_key(entry.original), []) if entry is not None else [])
 
     def set_conflicts(self, conflicts: Dict[str, str]) -> None:
         """Mark terms the other glossary translates differently: canonical key -> tooltip."""

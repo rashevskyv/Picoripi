@@ -41,6 +41,7 @@ class GlossaryTranslationUpdateDialog(QDialog):
         apply_translation: Callable[[GlossaryOccurrence, str], None],
         ai_request_single: Optional[Callable[[GlossaryOccurrence], None]] = None,
         ai_request_all: Optional[Callable[[List[GlossaryOccurrence]], None]] = None,
+        navigate_to: Optional[Callable[[GlossaryOccurrence], None]] = None,
     ) -> None:
         """Initialize a new instance."""
         super().__init__(parent)
@@ -63,6 +64,7 @@ class GlossaryTranslationUpdateDialog(QDialog):
         self._apply_translation_cb = apply_translation
         self._ai_request_single = ai_request_single
         self._ai_request_all = ai_request_all
+        self._navigate_to = navigate_to
 
         self._status: Dict[tuple[int, int], str] = {}
         self._ai_busy = False
@@ -89,7 +91,14 @@ class GlossaryTranslationUpdateDialog(QDialog):
         self._old_translation_edit.textChanged.connect(self._on_old_translation_changed)
         top_layout.addWidget(self._old_translation_edit)
         
-        top_layout.addWidget(QLabel(f" → <b>{self._new_translation or '[empty]'}</b>"))
+        top_layout.addWidget(QLabel(" → "))
+
+        self._new_translation_edit = QLineEdit(self)
+        self._new_translation_edit.setText(self._new_translation)
+        self._new_translation_edit.setPlaceholderText(tr('[empty]'))
+        self._new_translation_edit.setMinimumWidth(150)
+        self._new_translation_edit.textChanged.connect(self._on_new_translation_changed)
+        top_layout.addWidget(self._new_translation_edit)
         top_layout.addStretch()
         layout.addLayout(top_layout)
 
@@ -104,6 +113,7 @@ class GlossaryTranslationUpdateDialog(QDialog):
 
         self._occurrence_list = QListWidget(left_panel)
         self._occurrence_list.currentRowChanged.connect(self._load_occurrence)
+        self._occurrence_list.itemDoubleClicked.connect(self._on_occurrence_double_clicked)
         left_layout.addWidget(self._occurrence_list, 1)
 
         right_panel = QWidget(splitter)
@@ -401,6 +411,7 @@ class GlossaryTranslationUpdateDialog(QDialog):
         """Set the ai busy."""
         self._ai_busy = busy
         self._old_translation_edit.setEnabled(not busy)
+        self._new_translation_edit.setEnabled(not busy)
         has_items = bool(self._occurrences)
         for button in (self._apply_button, self._apply_all_button, self._quick_replace_all_button):
             button.setEnabled(has_items and not busy)
@@ -549,6 +560,19 @@ class GlossaryTranslationUpdateDialog(QDialog):
         curr_row = self._occurrence_list.currentRow()
         if 0 <= curr_row < len(self._occurrences):
             self._load_occurrence(curr_row)
+
+    def _on_occurrence_double_clicked(self, _item) -> None:
+        """Jump the main editor to the string of the clicked occurrence."""
+        occ = self._current_occurrence()
+        if occ and self._navigate_to:
+            self._navigate_to(occ)
+
+    def _on_new_translation_changed(self, text: str) -> None:
+        """The replacement was edited: suggestions and highlights follow it, applied marks stay."""
+        self._new_translation = text
+        row = self._occurrence_list.currentRow()
+        if 0 <= row < len(self._occurrences):
+            self._load_occurrence(row)
 
     def _on_old_translation_changed(self, text: str) -> None:
         """Internal helper to handle the old translation changed event."""

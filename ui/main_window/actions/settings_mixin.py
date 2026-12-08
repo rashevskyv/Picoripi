@@ -512,13 +512,16 @@ class MainWindowSettingsActionsMixin:
         """Start the worker of the run's current target."""
         from core.project_library.plugin_facts import default_load_rules
         from ui.project_manager.tasks import ActionJob
+        from utils.constants import SETTINGS_DIR
         run = self._build_run
         target = run['targets'][run['index']]
-        job = ActionJob(run['project'], target['id'], default_load_rules)
+        # Only the targets of the project's platform (Project Manager) build; with no platform set, every target does.
+        job = ActionJob(run['project'], target['id'], default_load_rules, settings_dir=str(SETTINGS_DIR))
         self._build_job = job
         job.progress.connect(self._build_progress)
         job.done.connect(self._build_done)
         job.failed.connect(self._build_failed)
+        job.skipped.connect(self._build_skipped)
         job.cancelled.connect(lambda: self._build_ended(tr('Build cancelled'), self._build_summary(), False))
         job.start()
 
@@ -535,6 +538,11 @@ class MainWindowSettingsActionsMixin:
         run = self._build_run
         run['failed'] = True
         run['lines'].append(tr('{0} failed: {1}', run['targets'][run['index']]['label'], message))
+        self._next_build_target()
+
+    def _build_skipped(self, platform):
+        run = self._build_run
+        run['lines'].append(tr('{0}: skipped, the project is for {1}', run['targets'][run['index']]['label'], platform))
         self._next_build_target()
 
     def _next_build_target(self):

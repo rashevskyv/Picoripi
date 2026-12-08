@@ -16,6 +16,7 @@ from PyQt6.QtCore import Qt, QTimer
 from utils.logging_utils import log_debug, log_error
 from dialogs.base_text_review_dialog import BaseTextReviewDialog
 from core.i18n import tr
+from utils.search_text import query_has_tag
 
 from dialogs.search_review.search_mixin import SearchMixin
 from dialogs.search_review.replace_mixin import ReplaceMixin
@@ -38,7 +39,7 @@ class SearchReviewDialog(
         self.case_sensitive = case_sensitive
         self.is_fuzzy = is_fuzzy
         self.search_in_original = search_in_original
-        self.ignore_tags = ignore_tags
+        self.ignore_tags = ignore_tags and not query_has_tag(query)
         self.starting_line_number = starting_line_number
         self.block_indices = block_indices if block_indices is not None else ([block_idx] * len(line_numbers) if line_numbers else [])
 
@@ -127,7 +128,7 @@ class SearchReviewDialog(
 
         layout.addWidget(QLabel(tr('Replace with:')))
         self.replace_input = QLineEdit()
-        self.replace_input.setPlaceholderText(tr('Enter replacement text...'))
+        self.replace_input.setPlaceholderText(tr('Replacement text (a tag alias such as {F:Link} works too)...'))
         layout.addWidget(self.replace_input)
 
         self.match_case_replace_checkbox = QCheckBox(tr('Match case on replace'))
@@ -160,6 +161,13 @@ class SearchReviewDialog(
         self.replace_all_button.setStyleSheet("QPushButton { background-color: #047857; color: white; font-weight: bold; }")
         button_layout.addWidget(self.replace_all_button)
 
+        self.wizard_button = QPushButton(tr('Replace with choices...'))
+        self.wizard_button.setToolTip(
+            tr('<b>Replace with choices</b><br>Click — go through every match in the glossary update screen: see the string, edit the replacement, apply or skip each one.')
+        )
+        self.wizard_button.clicked.connect(self.replace_with_wizard)
+        button_layout.addWidget(self.wizard_button)
+
         self.skip_button = QPushButton(tr('Skip'))
         self.skip_button.setToolTip(
             tr('<b>Skip</b><br>Click — leave this match untouched and move to the next one.')
@@ -183,6 +191,7 @@ class SearchReviewDialog(
         self.find_button.setEnabled(enabled)
         self.replace_button.setEnabled(enabled)
         self.replace_all_button.setEnabled(enabled)
+        self.wizard_button.setEnabled(enabled)
         self.skip_button.setEnabled(enabled)
 
     def reject(self):

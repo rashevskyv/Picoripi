@@ -345,3 +345,24 @@ def test_the_font_map_table_shows_the_users_copy_so_ok_keeps_it(qapp, tmp_path, 
     dialog.get_settings()
     assert json.loads(user_copy.read_text(encoding="utf-8")) == {"Я": {"width": 7}}
 
+
+
+def test_new_anthropic_preset_is_kept_without_a_save_or_a_test(qapp, monkeypatch):
+    monkeypatch.setattr(PyQt6.QtWidgets.QInputDialog, "getText", lambda *a, **k: ("Claude", True))
+    dialog = SettingsDialog(MockMainWindow())
+
+    dialog.new_preset_btn.click()
+    dialog.translation_provider_combo.setCurrentIndex(dialog.translation_provider_combo.findData("anthropic"))
+    assert dialog.anthropic_endpoint_edit.text() == "https://api.anthropic.com/v1"
+    assert dialog.anthropic_api_key_env_edit.text() == ""
+    assert dialog.anthropic_model_combo.currentText() == "claude-sonnet-5-5"
+    dialog.anthropic_model_combo.setCurrentText("claude-opus-5-5")
+    dialog.anthropic_api_key_edit.setText("test-key")
+
+    settings = dialog.get_settings()
+
+    assert settings["current_translation_preset"] == "Claude"
+    preset = settings["translation_presets"]["Claude"]
+    assert preset["provider"] == "anthropic"
+    assert preset["providers"]["anthropic"]["model"] == "claude-opus-5-5"
+    assert preset["providers"]["anthropic"]["api_key"] == "test-key"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import os
 import re
@@ -23,8 +24,31 @@ _lock = threading.Lock()
 
 
 def project_key(path: str | os.PathLike) -> str:
-    """The identity of a project in the registry: its absolute, case-normalised path."""
-    return os.path.normcase(os.path.abspath(str(path)))
+    """The identity of a project in the registry: its absolute, case-normalised real path.
+
+    A folder reached through a drive link (``E:\\...`` and ``Y:\\...`` for one folder) is one project."""
+    return _real_key(os.path.abspath(str(path)))
+
+
+@functools.lru_cache(maxsize=8192)
+def _real_key(absolute: str) -> str:
+    return os.path.normcase(os.path.realpath(absolute))
+
+
+def _merge_duplicates(document: Dict[str, Any]) -> None:
+    """One entry per project: entries with the same key merge into the first one (it keeps its folder when it has
+    one, else takes the folder of a copy) with the newest ``last_opened``."""
+    seen: Dict[str, Dict[str, Any]] = {}
+    kept = []
+    for entry in document["projects"]:
+        first = seen.setdefault(project_key(entry["path"]), entry)
+        if first is entry:
+            kept.append(entry)
+            continue
+        first["folder_id"] = first.get("folder_id") or entry.get("folder_id")
+        first["platform"] = first.get("platform") or entry.get("platform") or ""
+        first["last_opened"] = max(first.get("last_opened") or "", entry.get("last_opened") or "") or None
+    document["projects"] = kept
 
 
 def _empty_document() -> Dict[str, Any]:
@@ -83,6 +107,7 @@ def _read_document(path: Path, set_aside: bool = True) -> Dict[str, Any]:
     document["view"] = {**DEFAULT_VIEW, **(document.get("view") or {})}
     if not isinstance(document.get("settings"), dict):
         document["settings"] = {}
+    _merge_duplicates(document)
     return document
 
 
@@ -106,7 +131,9 @@ class Registry:
     def add(self, path: str | os.PathLike, project_id: str = "", platform: str = "",
             folder_id: Optional[str] = None) -> bool:
         """Add a project. Returns False when it is already in the registry."""
-        if self._find(path) is not None:
+        entry = self._find(path)
+        if entry is not None:
+            entry["platform"] = entry.get("platform") or platform    # a second path to the same project
             return False
         self.document["projects"].append({
             "id": uuid.uuid4().hex,

@@ -233,6 +233,9 @@ class MainWindowHelper:
             effective_query = query
             if ignore_tags and query:
                 effective_query = prepare_text_for_tagless_search(query)
+            elif query:
+                from utils.search_text import raw_tag_query
+                effective_query = raw_tag_query(query, getattr(self.mw, 'default_tag_mappings', None))
 
             if query and effective_query:
                 if is_fuzzy:

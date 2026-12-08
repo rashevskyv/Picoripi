@@ -580,7 +580,7 @@ class BfnCore:
                 abs_idx += 1
 
                 if wrap_width and icon_spec is None and char not in (' ', '	') and current_x > pad:
-                    advance = self._advance_of(char, scale, glyph_of, translation_map,
+                    advance = BfnCore._advance_of(char, scale, glyph_of, translation_map,
                                                first_code, packets, end_glyph, default_width, cell_w)
                     if current_x - pad + advance > wrap_width + 0.01:
                         total_width = max(total_width, current_x - pad)

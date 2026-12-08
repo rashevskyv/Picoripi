@@ -32,6 +32,7 @@ that defines `class GameRules(BaseGameRules)`. Every hook below has a working de
 | `migrate_session_snapshot` | Map a session saved with another layout to the current rows: return it stamped with session_data_layout(), or without the stamp to refuse it. Default: unchanged. |  |
 | `set_load_role` | "translation" while the host parses a translation file, "source" after: a source file that also holds the translation returns the right language. |  |
 | `prepare_save_context` | Called before save_data_to_json_obj for each project file, with a core.formats.SaveContext. |  |
+| `after_project_saved` | Called on the save worker after a project save wrote its files, with the project folder: a family game brings its other projects up to date. An error is logged, the save stands. |  |
 | `get_text_representation_for_editor` | Stored text of one subline as shown in the editor (tags to aliases). |  |
 | `get_text_representation_for_preview` | Stored string as shown in the preview list (newline marker, aliases). |  |
 | `convert_editor_text_to_data` | Editor text back to stored text (aliases to tags). |  |

@@ -23,3 +23,23 @@ def test_check_fit_measures_lines_against_the_message_window(tmp_path):
     assert result[0]["max_width"] > 0 and len(result[0]["lines"]) == 1
     assert result[1]["lines"][0]["over_max"] is True and result[1]["ok"] is False
     assert "ZBMG_TAG_WARNING" in [problem["id"] for problem in result[2]["problems"]]
+
+
+def test_check_fit_rules_see_the_project_and_the_measured_string(tmp_path):
+    """A plugin that finds a block's file through the project manager (TotK family) can do so in a fit check,
+    and measures with the indexes of the string being checked."""
+    shutil.copy(ROOT / "tests/fixtures/review_queue/wp5/tp_save/synthetic_source.arc", tmp_path / "bmgres.arc")
+    block = {"name": "zel_rq", "metadata": {"is_archive_member": True, "archive_rel_path": "bmgres.arc", "archive_file_name": "zel_rq.bmg"}}
+    document = {"plugin_name": "zelda_bmg", "metadata": {"source_path": str(tmp_path)}, "blocks": [block]}
+    project = tmp_path / "project.uiproj"
+    project.write_text(json.dumps(document), encoding="utf-8")
+    before = project.read_bytes()
+    tools.check_fit(str(project), [{"block": 0, "string": 3, "text": "x"}])
+    rules = tools._FIT_CACHE[str(project.resolve())].rules
+    assert rules.mw.project_manager.project.blocks[0].name == "zel_rq"
+    seen = []
+    rules.calculate_string_width_override = lambda line, font_map, *rest: seen.append(
+        (rules.problem_analyzer._current_scan_block_idx, rules.problem_analyzer._current_scan_string_idx)) or 10
+    tools.check_fit(str(project), [{"block": 0, "string": 4, "text": "x"}])
+    assert seen and seen[0] == (0, 4)
+    assert project.read_bytes() == before   # the fit check never saves the project

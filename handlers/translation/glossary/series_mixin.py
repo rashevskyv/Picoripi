@@ -20,6 +20,7 @@ from core.glossary.series import (
     series_pair_conflicts,
     set_series_links,
 )
+from core.glossary.series_changes import mark_reviewed, pending_changes, record_change, record_uses, term_games
 from core.glossary_manager import GlossaryEntry, GlossaryManager
 from core.i18n import tr
 from utils.atomic_io import atomic_write_text
@@ -95,11 +96,17 @@ class SeriesMixin:
             return
         self.sync_series_glossary()
         self.series_pages = []
+        data_source = getattr(getattr(self.mw, "data_store", None), "data", None)
+        ref_data, ref_lang = self._resolve_reference_data_and_label()
         for manager in self.series_glossary_managers:
             page = GlossaryDialog(
                 parent=self.mw,
                 entries=_sorted_entries(manager),
                 occurrence_map={},
+                reference_data=ref_data,
+                reference_language=ref_lang,
+                source_data=data_source,
+                translation_callback=self._get_current_translation_for_occurrence,
                 jump_callback=self._jump_to_occurrence,
                 update_callback=partial(self._handle_series_entry_update, manager),
                 delete_callback=partial(self._handle_series_entry_delete, manager),
@@ -116,6 +123,48 @@ class SeriesMixin:
             for page, manager in zip(self.series_pages, self.series_glossary_managers)
         ])
         self._refresh_series_conflicts()
+        self._index_series_occurrences(data_source)
+
+    def _index_series_occurrences(self, data_source) -> None:
+        """Find, off the UI thread, where each series glossary's terms occur in the open project, and show them."""
+        from handlers.translation.glossary.dialogs import GlossaryOccurrenceWorker
+        for worker in getattr(self, "_series_workers", []):
+            worker.requestInterruption()
+        self._series_workers = []
+        if not isinstance(data_source, list):
+            return
+        for page, manager in zip(self.series_pages, self.series_glossary_managers):
+            worker = GlossaryOccurrenceWorker(manager, data_source)
+            worker.finished_with_result.connect(
+                lambda occurrence_map, page=page, manager=manager, worker=worker:
+                self._show_series_occurrences(worker, page, manager, occurrence_map))
+            worker.finished.connect(worker.deleteLater)
+            # A finished worker is deleted; drop it from the list so a later re-index never touches a dead object.
+            worker.finished.connect(lambda worker=worker: self._series_workers.remove(worker)
+                                    if worker in self._series_workers else None)
+            self._series_workers.append(worker)
+            worker.start()
+
+    def _show_series_occurrences(self, worker, page, manager, occurrence_map) -> None:
+        if worker.isInterruptionRequested() or page not in self.series_pages:
+            return
+        page.reload_data(_sorted_entries(manager), occurrence_map)
+        key = self._project_key()
+        if key and manager.glossary_path is not None:
+            project = self._open_project()
+            name = getattr(project, "name", "") or Path(key).parent.name or Path(key).name
+            record_uses(manager.glossary_path, key, name, {t: len(o) for t, o in occurrence_map.items()})
+        self._show_series_games(page, manager)
+        self._review_pending_series_changes(manager, occurrence_map)
+
+    def _show_series_games(self, page, manager) -> None:
+        """Pills on top of the tab: the games of the series that use the term — ✓ reviewed, ! changed and not yet reviewed there."""
+        if manager.glossary_path is None:
+            return
+        lines = {}
+        for term, games in term_games(manager.glossary_path).items():
+            lines[GlossaryManager.canonical_key(term)] = sorted(games)
+        page.set_game_status(lines)
 
     @staticmethod
     def _create_series_photo_save_worker(manager, entry, photo: str, **entry_changes):
@@ -168,17 +217,65 @@ class SeriesMixin:
     ):
         """Update callback of a series tab; same contract as the project one."""
         extra = {key: value for key, value in (("section", section), ("user_notes", user_notes)) if value is not None}
+        previous = manager.get_entry(original)
         if not manager.update_entry(original, translation, notes, profiled, status=status, **extra):
             return None
+        updated = manager.get_entry(original)
+        data_source = getattr(getattr(self.mw, "data_store", None), "data", None) or []
+        manager.update_occurrences_for_entry(data_source, original, updated, previous_entry=previous)
+        occurrence_map = manager.get_occurrence_map()
+        old_translation = previous.translation if previous else ""
+        if updated is not None and updated.translation.strip() and updated.translation != old_translation:
+            record_change(manager.glossary_path, original, old_translation, updated.translation, self._project_key())
+            occurrences = occurrence_map.get(updated.original, [])
+            if occurrences:
+                self._occurrence_updater.show_translation_update_dialog(
+                    entry=updated, previous_translation=old_translation, occurrences=occurrences)
         self._refresh_series_conflicts()
-        return _sorted_entries(manager), {}
+        page = next((p for p, m in zip(self.series_pages, self.series_glossary_managers) if m is manager), None)
+        if page is not None:
+            self._show_series_games(page, manager)
+        return _sorted_entries(manager), occurrence_map
+
+    def _project_key(self) -> str:
+        return str(self._project_dir() or "")
+
+    def _review_pending_series_changes(self, manager, occurrence_map) -> None:
+        """Terms edited in the series glossary while another game was open: review them in this project once."""
+        key = self._project_key()
+        if not key or manager.glossary_path is None:
+            return
+        queue = []
+        for original, previous, translation in pending_changes(manager.glossary_path, key):
+            entry = manager.get_entry(original)
+            if entry is not None and occurrence_map.get(entry.original):
+                queue.append((entry, previous, occurrence_map[entry.original]))
+        mark_reviewed(manager.glossary_path, key)
+        if not queue:
+            return
+        answer = QMessageBox.question(
+            self.mw, tr('Series glossary changed'),
+            tr('{count} series term(s) were changed since this project was checked. Review where they occur?',
+               count=len(queue)))
+        if answer == QMessageBox.StandardButton.Yes:
+            self._show_next_pending(queue)
+
+    def _show_next_pending(self, queue) -> None:
+        if not queue:
+            return
+        entry, previous, occurrences = queue.pop(0)
+        updater = self._occurrence_updater
+        updater.show_translation_update_dialog(entry=entry, previous_translation=previous, occurrences=occurrences)
+        dialog = updater.translation_update_dialog
+        if dialog is not None and queue:
+            dialog.finished.connect(lambda *_: self._show_next_pending(queue))
 
     def _handle_series_entry_delete(self, manager, original: str):
         """Delete callback of a series tab."""
         if not manager.delete_entry(original):
             return None
         self._refresh_series_conflicts()
-        return _sorted_entries(manager), {}
+        return _sorted_entries(manager), manager.get_occurrence_map()
 
     def _copy_series_to_project(self, entries: List[GlossaryEntry]) -> None:
         """Copy series terms into the project glossary (a term it has takes the series translation)."""

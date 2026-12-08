@@ -137,6 +137,33 @@ def test_emulator_template_without_placeholder_appends_the_path_and_empty_is_not
     assert build.emulator_argv("   ", "/x", posix=True) == []
 
 
+def test_a_target_builds_only_for_the_platform_the_project_manager_records(tmp_path):
+    project = tmp_path / "Game" / "picoripi" / "project.uiproj"
+    registry.mutate(tmp_path, lambda reg: reg.add(project, platform="GameCube"))
+
+    platform = build.registered_platform(tmp_path, project)
+
+    assert platform == "gc"
+    assert build.target_fits(["gc"], platform) and build.target_fits([], platform)
+    assert not build.target_fits(["wiiu"], platform)
+    assert build.registered_platform(tmp_path, tmp_path / "other.uiproj") == ""
+    assert build.target_fits(["wiiu"], "")   # no platform recorded: every target builds
+
+
+def test_a_project_opened_through_a_drive_alias_keeps_its_recorded_platform(tmp_path):
+    winapi = pytest.importorskip("_winapi")
+    real = tmp_path / "real" / "picoripi"
+    real.mkdir(parents=True)
+    (real / "project.uiproj").write_text("{}", encoding="utf-8")
+    alias = tmp_path / "alias"
+    winapi.CreateJunction(str(tmp_path / "real"), str(alias))
+    opened = alias / "picoripi" / "project.uiproj"
+    registry.mutate(tmp_path, lambda reg: reg.add(opened))                       # the alias entry: no platform
+    registry.mutate(tmp_path, lambda reg: reg.add(real / "project.uiproj", platform="GameCube"))
+
+    assert build.registered_platform(tmp_path, opened) == "gc"
+
+
 def test_build_result_runs_on_the_targets_only_platform_else_the_projects():
     assert build.emulator_platform(["switch"], "3ds") == "switch"
     assert build.emulator_platform(["switch", "3ds"], "3ds") == "3ds"

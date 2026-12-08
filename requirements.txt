@@ -14,3 +14,5 @@ pycryptodome==3.23.0
 # zstd for compressed 3DS images (Azahar Z3DS, core/containers/z3ds.py). Python 3.14 has it in the standard library.
 zstandard==0.23.0; python_version < "3.14"
 mcp>=2,<3
+# OpenType fonts: Splatoon Raiders adds the Ukrainian letters to its fonts (plugins/splatoon_raiders/build.py).
+fonttools>=4.50

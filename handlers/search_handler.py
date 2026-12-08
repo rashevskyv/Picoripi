@@ -5,6 +5,7 @@ from typing import Any, List, Tuple
 from PyQt6.QtGui import QTextCursor
 from .base_handler import BaseHandler
 from utils.logging_utils import log_debug
+from utils.search_text import raw_tag_query
 from utils.utils import remove_curly_tags, convert_raw_to_display_text, prepare_text_for_tagless_search, is_fuzzy_match, find_smart_matches
 
 class SearchHandler(BaseHandler):
@@ -138,7 +139,8 @@ class SearchHandler(BaseHandler):
 
     def _find(self, direction: int) -> bool:
         """Internal helper to find."""
-        effective_query = prepare_text_for_tagless_search(self.current_query) if self.ignore_tags_newlines else self.current_query
+        effective_query = (prepare_text_for_tagless_search(self.current_query) if self.ignore_tags_newlines
+                           else raw_tag_query(self.current_query, getattr(self.mw, 'default_tag_mappings', None)))
         if not effective_query:
             if hasattr(self.mw, 'search_panel_widget') and self.mw.search_panel_widget.isVisible():
                 self.mw.search_panel_widget.set_status_message("Enter query", is_error=True)

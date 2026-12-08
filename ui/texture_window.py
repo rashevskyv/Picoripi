@@ -525,12 +525,16 @@ class TextureWindow(QtWidgets.QMainWindow):
     def _on_load_item(self, item) -> None:
         if item[0] == "list":
             _, self.sources, self.status = item
+            self._loaded = 0
             for source in self.sources:
                 self._add_item(source)
             if self.sources:
                 self.tree.setCurrentItem(self.tree.topLevelItem(0))
+                self.statusBar().showMessage(tr("Loading textures: {0} of {1}", 0, len(self.sources)))
             return
         _, source, original, current, error = item
+        self._loaded += 1
+        self.statusBar().showMessage(tr("Loading textures: {0} of {1}", self._loaded, len(self.sources)))
         if error:
             self._item(source.key).setToolTip(0, error)
             return
@@ -565,8 +569,8 @@ class TextureWindow(QtWidgets.QMainWindow):
         item = self._item(source.key)
         if item is None:
             return
-        item.setText(4, tr(_STATUS_LABELS.get(self.status.get(source.key, ""), "Not started")))
         pair = self.images.get(source.key)
+        item.setText(4, tr(_STATUS_LABELS.get(self._status_of(source.key), "Not started")))
         if pair:
             item.setIcon(0, QtGui.QIcon(QtGui.QPixmap.fromImage(pair[1])))
         if item is self.tree.currentItem():
@@ -586,9 +590,16 @@ class TextureWindow(QtWidgets.QMainWindow):
         self.original_view.set_image(pair[0] if pair else None)
         self.translated_view.set_image(pair[1] if pair else None)
         if source is not None:
-            self.status_combo.setCurrentIndex(max(0, self.status_combo.findData(self.status.get(source.key, ""))))
+            self.status_combo.setCurrentIndex(max(0, self.status_combo.findData(self._status_of(source.key))))
 
     # -- status ---------------------------------------------------------------------------------------
+
+    def _status_of(self, key: str) -> str:
+        """The status the user set; with none, "redrawn" when the translation's picture differs from the original
+        (a texture written by a script or an earlier tool is not "not started")."""
+        value = self.status.get(key, "")
+        pair = self.images.get(key)
+        return value or ("redrawn" if pair and pair[0] != pair[1] else "")
 
     def _status_chosen(self, _index: int) -> None:
         value = self.status_combo.currentData() or ""

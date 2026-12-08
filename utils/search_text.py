@@ -43,6 +43,17 @@ def prepare_text_for_tagless_search(text: str, keep_original_case: bool = False)
     stripped_text = normalized_spaces_text.strip()
     return stripped_text
 
+def raw_tag_query(query: str, tag_mappings) -> str:
+    """The query with each tag alias the editor shows (``{F:Link}``) turned into the game tag the stored text holds
+    (``{escape:0:0000}``): a tag-aware search matches stored text, and an alias is only how the editor draws a tag."""
+    if not query or not tag_mappings:
+        return query or ""
+    for alias, original in sorted(tag_mappings.items(), key=lambda item: len(item[0]), reverse=True):
+        if original and alias in query:
+            query = query.replace(alias, original)
+    return query
+
+
 def suggest_smart_translation(current_text: str, old_translation: str, new_translation: str) -> str:
     """
     Suggests a translation by replacing occurrences of the old translation with the new translation.
@@ -127,7 +138,8 @@ def find_phrase_spans(text: str, phrase: str) -> List[Tuple[int, int]]:
     if not text or not phrase:
         return []
     from core.tag_utils import ALL_TAGS_PATTERN
-    tags = [match.span() for match in ALL_TAGS_PATTERN.finditer(text)]
+    # a plain word is not matched inside a tag; a phrase that is itself a tag is
+    tags = [] if ALL_TAGS_PATTERN.search(phrase) else [match.span() for match in ALL_TAGS_PATTERN.finditer(text)]
     pattern = rf"(?<!\w){re.escape(phrase)}(?!\w)"
     return [
         (match.start(), match.end()) for match in re.finditer(pattern, text, re.IGNORECASE)
@@ -240,3 +252,8 @@ def find_smart_matches(text: str, query: str, case_sensitive: bool = False) -> L
         # Fallback to simple find if regex fails
         pass
     return matches
+
+
+def query_has_tag(query: str) -> bool:
+    """True when the query names a tag (``{...}`` or ``[...]``), so a search that strips tags could never match it."""
+    return bool(re.search(r"\{[^{}]*\}|\[[^\[\]]*\]", query or ""))

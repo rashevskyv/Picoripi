@@ -39,8 +39,8 @@ Picoripi розмовляє з LLM через **Settings → AI Translation**. �
 | Поле | Значення |
 |------|----------|
 | Target Language | напр. Ukrainian, Spanish, German |
-| Active Provider | Disabled · OpenAI Compatible · Ollama Chat · Gemini · Perplexity |
-| Preset | Save Preset / Delete Preset (збереження з наявним ім’ям перезаписує) |
+| Active Provider | Disabled · OpenAI Compatible · Anthropic · Ollama Chat · Gemini · Perplexity |
+| Preset | New Preset (назва, потім провайдер, ключ і модель) / Save Preset / Delete Preset (збереження з наявним ім’ям перезаписує). Для збереження перевірка не потрібна |
 | Parallel Requests | 1–16, типово 6. Паралельні запити під час пакетного/чанкованого перекладу |
 | Test Provider | Один крихітний запит. Неактивне, поки провайдер Disabled |
 
@@ -55,6 +55,8 @@ Picoripi розмовляє з LLM через **Settings → AI Translation**. �
 | Temperature | 0.0–2.0, типово 0.0 |
 | Max Output Tokens | 0 = Provider default |
 | Request Timeout | 1–600 с, типово 60. З Web2API ставте **180 s** |
+
+**Anthropic:** API Key, API Key Env Var (порожньо), Endpoint `https://api.anthropic.com/v1`, Model (зі списку або свій ID, типово `claude-sonnet-5-5`), Max Output Tokens (0 = 16000), таймаут 300 с. Температури немає: сучасні моделі Claude її відхиляють.
 
 **Ollama Chat API:** Base URL `http://localhost:11434`, Model `llama3`, таймаут типово 120 с, Keep Alive.
 

@@ -3,20 +3,20 @@
     "label": "Dialogue font (CKingMsg)",
     "format": "bffnt_wiiu",
     "path": "Font/CKingMsg.bffnt",
-    "font_map": "CKingMsg.json"
+    "font_map": "CKingMsg.json", "preview": true
   },
   {
     "label": "Title and menu font (CKingMain)",
     "format": "bffnt_wiiu",
     "path": "Font/CKingMain.bffnt",
-    "font_map": "CKingMain.json",
+    "font_map": "CKingMain.json", "preview": true,
     "params": {"min_sheets": 3}
   },
   {
     "label": "Large title font (CKingMainL)",
     "format": "bffnt_wiiu",
     "path": "Font/CKingMainL.bffnt",
-    "font_map": "CKingMainL.json",
+    "font_map": "CKingMainL.json", "preview": true,
     "params": {"min_sheets": 5}
   },
   {"label": "Button pictures (CKingPic)", "format": "bffnt_wiiu", "path": "Font/CKingPic.bffnt"},

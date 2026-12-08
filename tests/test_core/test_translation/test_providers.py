@@ -432,3 +432,35 @@ def test_native_gemini_json_mode(mock_post):
 
     provider.translate([{"role": "user", "content": "Hi"}])
     assert "generationConfig" not in mock_post.call_args[1]["json"]
+
+
+def test_anthropic_request_shape_and_text_blocks(monkeypatch):
+    from core.translation import providers
+
+    sent = {}
+
+    class Reply:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"id": "m1", "stop_reason": "end_turn",
+                    "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "Test"}]}
+
+    def post(url, headers, json, timeout):
+        sent.update(url=url, headers=headers, body=json)
+        return Reply()
+
+    monkeypatch.setattr(providers.requests, "post", post)
+    provider = providers.create_translation_provider(
+        "anthropic", {"api_key": "k", "model": "claude-opus-5-5", "temperature": 0.0})
+
+    reply = provider.translate([{"role": "system", "content": "s"}, {"role": "user", "content": "u"}])
+
+    assert reply.text == "Test"
+    assert sent["url"] == "https://api.anthropic.com/v1/messages"
+    assert sent["headers"]["x-api-key"] == "k"
+    assert sent["body"] == {"model": "claude-opus-5-5", "max_tokens": 16000, "system": "s",
+                            "messages": [{"role": "user", "content": "u"}]}

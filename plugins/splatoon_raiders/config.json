@@ -1,0 +1,52 @@
+{
+    "supported_images": [
+        {"kind": "title", "id": "0400380020056000", "region": "All regions", "note": "Switch 2 .nup package, title version 65536 (1.1.0, Mals .Product.110); the build writes a mods folder for NX2 loaders with the translation in the English slots"}
+    ],
+    "display_name": "Splatoon Raiders (Switch 2)",
+    "platforms": ["switch2"],
+    "default_tag_mappings": {},
+    "block_names": {},
+    "block_color_markers": {},
+    "newline_display_symbol": "↵",
+    "newline_css": "color: #A020F0; font-weight: bold;",
+    "tag_css": "color: rgba(128, 128, 128, 128); font-style: italic;",
+    "bracket_tag_color_hex": "#8da3b4",
+    "show_multiple_spaces_as_dots": true,
+    "space_dot_color_hex": "#808080",
+    "preview_wrap_lines": false,
+    "editors_wrap_lines": false,
+    "autofix_enabled": {
+        "SPR_TAG_WARNING": false,
+        "SPR_WIDTH_EXCEEDED": false,
+        "SPR_SHORT_LINE": false,
+        "SPR_EMPTY_ODD_SUBLINE_DISPLAY": false,
+        "SPR_SINGLE_WORD_SUBLINE": false,
+        "SPR_SINGLE_WORD_SUBLINE_NON_START": false,
+        "SPR_EMPTY_FIRST_LINE_OF_PAGE": false,
+        "SPR_BAD_SPACING": true,
+        "SPR_MISSING_ICON_SPACING": false,
+        "SPR_BROKEN_ICON_HYPHEN": true
+    },
+    "detection_enabled": {
+        "SPR_TAG_WARNING": true,
+        "SPR_WIDTH_EXCEEDED": true,
+        "SPR_SHORT_LINE": false,
+        "SPR_EMPTY_ODD_SUBLINE_DISPLAY": true,
+        "SPR_SINGLE_WORD_SUBLINE": true,
+        "SPR_SINGLE_WORD_SUBLINE_NON_START": true,
+        "SPR_EMPTY_FIRST_LINE_OF_PAGE": true,
+        "SPR_BAD_SPACING": true,
+        "SPR_MISSING_ICON_SPACING": false,
+        "SPR_BROKEN_ICON_HYPHEN": true
+    },
+    "lines_per_page": 3,
+    "tag_color_rgba": "#ffff8c00",
+    "tag_bold": true,
+    "tag_italic": false,
+    "tag_underline": false,
+    "newline_color_rgba": "#ffa020f0",
+    "newline_bold": true,
+    "newline_italic": false,
+    "newline_underline": false,
+    "translation_config": {}
+}

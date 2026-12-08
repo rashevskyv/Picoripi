@@ -1,5 +1,6 @@
 """Ocarina of Time (Nintendo Switch 2): the .nup package reader, the wizard hooks and the zstd font files."""
 import hashlib
+import json
 import struct
 import zlib
 from pathlib import Path
@@ -569,3 +570,27 @@ def test_the_reference_columns_are_russian_then_european_english(tmp_path):
                                      GameRules.reference_languages)
     assert list(found) == ["Russian (RU)", "English (EU)"]
     assert found["Russian (RU)"][(0, 0)] == "EUru Saria"
+
+
+def test_update_longshot_writes_changed_files_into_builds_of_this_package(tmp_path):
+    """A Longshot build made from the package gets the changed files and the new size; another build is left alone."""
+    package = tmp_path / "project" / "build" / "nup" / "Game (UA).nup"
+    package.parent.mkdir(parents=True)
+    data = tmp_path / "LongshotLauncher-data"
+    ours, other = data / "builds" / "rc", data / "builds" / "other"
+    for folder in (ours, other):
+        (folder / "romfs" / "UI").mkdir(parents=True)
+        (folder / build.LONGSHOT_MARK).write_text(f"unpacked by this builder: {package.name} 100\n", encoding="utf-8")
+    (data / "builds.json").write_text(json.dumps({"builds": [
+        {"folder": str(ours), "nup": str(package)},
+        {"folder": str(other), "nup": str(tmp_path / "elsewhere" / package.name)}]}), encoding="utf-8")
+
+    done = build.update_longshot([str(data), str(tmp_path / "missing")], package, 12345,
+                                 {"romfs/UI/Logo.bntx.zs": b"new", "romfs/Mals/EUru.sarc.zs": b"text"})
+
+    assert done == [str(ours)]
+    assert (ours / "romfs" / "UI" / "Logo.bntx.zs").read_bytes() == b"new"
+    assert (ours / "romfs" / "Mals" / "EUru.sarc.zs").read_bytes() == b"text"
+    assert (ours / build.LONGSHOT_MARK).read_text(encoding="utf-8") == f"unpacked by this builder: {package.name} 12345\n"
+    assert not (other / "romfs" / "UI" / "Logo.bntx.zs").exists()
+    assert (other / build.LONGSHOT_MARK).read_text(encoding="utf-8").endswith(" 100\n")

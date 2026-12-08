@@ -74,6 +74,19 @@ class ContainerManager:
             ContainerManager.register(cls)
 
     @staticmethod
+    def registered_names() -> tuple[tuple[str, str], ...]:
+        """``registered()`` as (module, class name) pairs. A plugin module that was imported twice leaves a class
+        that pickle refuses ("not the same object"); a pair always travels to a worker process."""
+        return tuple((cls.__module__, cls.__qualname__) for cls in ContainerManager.registered())
+
+    @staticmethod
+    def register_names(names: tuple[tuple[str, str], ...]) -> None:
+        """Import each (module, class name) pair of ``registered_names()`` and ``register`` it in this process."""
+        import importlib
+        for module, name in names:
+            ContainerManager.register(getattr(importlib.import_module(module), name))
+
+    @staticmethod
     def extensions() -> tuple[str, ...]:
         """Extensions of the archive files the project scan looks into."""
         return tuple(_ARCHIVE_EXTENSIONS)

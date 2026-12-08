@@ -72,6 +72,9 @@ HOOK_GROUPS: Tuple[Tuple[str, Tuple[Hook, ...]], ...] = (
              "file that also holds the translation returns the right language.", call=("source",)),
         Hook("prepare_save_context", "Called before save_data_to_json_obj for each project file, with a "
              "core.formats.SaveContext."),
+        Hook("after_project_saved", "Called on the save worker after a project save wrote its files, with the project "
+             "folder: a family game brings its other projects up to date. An error is logged, the save stands.",
+             call=("",), optional=True),
         Hook("get_text_representation_for_editor", "Stored text of one subline as shown in the editor (tags to aliases).",
              call=(_LINE,), returns=str),
         Hook("get_text_representation_for_preview", "Stored string as shown in the preview list (newline marker, aliases).",

@@ -18,7 +18,7 @@ from typing import Any, Dict, List
 
 from PIL import Image
 
-from core.texture_formats import Texture, pixels, surface, tegra
+from core.texture_formats import LazyTexture, Texture, pixels, surface, tegra
 
 _ASTC = {0x2D + i: f"ASTC{w}x{h}" for i, (w, h) in enumerate(pixels.ASTC_BLOCKS)}
 FORMATS = {0x02: "L8", 0x03: "RGBA4", 0x07: "RGB565", 0x09: "LA8", 0x0B: "RGBA8", 0x0C: "BGRA8", 0x1A: "BC1", 0x1B: "BC2",
@@ -94,11 +94,16 @@ def read(data: bytes, params: Dict[str, Any]) -> List[Texture]:
             out.append(Texture(texture["name"], image, _UNSUPPORTED.get(fmt, hex(fmt)) + " (not supported)",
                                len(texture["levels"])))
             continue
-        codec = _codec(texture)
-        at, width, height, offsets = _layouts(texture, codec)[0]
-        out.append(Texture(texture["name"], surface.read(data, at, codec, width, height, offsets),
-                           FORMATS[fmt], len(texture["levels"])))
+        # Decoded on first use: a menu BNTX holds hundreds of textures and the list needs none of their pixels.
+        out.append(LazyTexture(texture["name"], lambda texture=texture: _decode(data, texture), FORMATS[fmt],
+                               len(texture["levels"]), (texture["width"], texture["height"])))
     return out
+
+
+def _decode(data: bytes, texture: Dict[str, Any]) -> Image.Image:
+    codec = _codec(texture)
+    at, width, height, offsets = _layouts(texture, codec)[0]
+    return surface.read(data, at, codec, width, height, offsets)
 
 
 def write(data: bytes, images: Dict[int, Image.Image], params: Dict[str, Any]) -> bytes:

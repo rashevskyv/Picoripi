@@ -1,6 +1,7 @@
 """Settings dialog: provider test, presets, translation config."""
 from PyQt6.QtWidgets import QMessageBox, QInputDialog
 from core.translation.config import build_default_translation_config, merge_translation_config
+from core.translation.providers import ANTHROPIC_BASE_URL, ANTHROPIC_MODELS
 from core.i18n import tr
 from ui.settings.provider_worker import ProviderTestWorker
 
@@ -111,6 +112,14 @@ class SettingsProviderMixin:
             self.ollama_timeout_spin.setValue(120)
         self.ollama_keep_alive_edit.setText(ollama_cfg.get('keep_alive', ''))
 
+        anthropic_cfg = providers_cfg.get('anthropic', {})
+        self.anthropic_api_key_edit.setText(anthropic_cfg.get('api_key', ''))
+        self.anthropic_api_key_env_edit.setText(anthropic_cfg.get('api_key_env', ''))
+        self.anthropic_endpoint_edit.setText(anthropic_cfg.get('base_url') or ANTHROPIC_BASE_URL)
+        self.anthropic_model_combo.setCurrentText(anthropic_cfg.get('model') or ANTHROPIC_MODELS[0])
+        self.anthropic_max_tokens_spin.setValue(int(anthropic_cfg.get('max_output_tokens') or 0))
+        self.anthropic_timeout_spin.setValue(int(anthropic_cfg.get('timeout') or 300))
+
         gemini_cfg = providers_cfg.get('gemini', {})
         self.gemini_api_key_edit.setText(gemini_cfg.get('api_key', ''))
         self.gemini_model_edit.setText(gemini_cfg.get('model', ''))
@@ -166,6 +175,15 @@ class SettingsProviderMixin:
             'keep_alive': self.ollama_keep_alive_edit.text().strip()
         })
 
+        providers_cfg.setdefault('anthropic', {}).update({
+            'api_key': self.anthropic_api_key_edit.text().strip(),
+            'api_key_env': self.anthropic_api_key_env_edit.text().strip(),
+            'base_url': self.anthropic_endpoint_edit.text().strip(),
+            'model': self.anthropic_model_combo.currentText().strip(),
+            'max_output_tokens': self.anthropic_max_tokens_spin.value(),
+            'timeout': self.anthropic_timeout_spin.value()
+        })
+
         gemini_cfg = providers_cfg.setdefault('gemini', {})
         gemini_cfg.update({
             'api_key': self.gemini_api_key_edit.text().strip(),
@@ -184,47 +202,70 @@ class SettingsProviderMixin:
         })
         return config
 
+    def _fill_preset_combo(self, selected: str = 'default'):
+        """Rebuild the preset list and select ``selected`` without re-applying it."""
+        combo = self.translation_preset_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(tr('Default'), 'default')     # the data is a key, never translated
+        for name in sorted(self.translation_presets):
+            combo.addItem(name, name)
+        combo.setCurrentIndex(max(0, combo.findData(selected)))
+        combo.blockSignals(False)
+
+    def _store_new_preset(self):
+        """A preset made by New Preset follows the form until the user leaves it, so OK cannot lose it."""
+        if self._new_preset in self.translation_presets:
+            self.translation_presets[self._new_preset] = self._get_translation_config_from_ui()
+
     def on_preset_changed(self, index):
         """Handle the preset changed event."""
         preset_name = self.translation_preset_combo.itemData(index)
         if not preset_name:
             return
-        
+        self._store_new_preset()
+        self._new_preset = None
+
         if preset_name == "default":
             config = build_default_translation_config()
         else:
             config = self.translation_presets.get(preset_name)
             if not config:
                 return
-        
+
         self._apply_translation_config_to_ui(config)
+
+    def on_new_preset_clicked(self):
+        """Create a named preset with default settings and select it."""
+        name, ok = QInputDialog.getText(self, tr('New Preset'), tr('Enter preset name:'))
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in ('Default', 'default', tr('Default')) or name in self.translation_presets:
+            QMessageBox.warning(self, tr('New Preset'), tr('A preset with this name already exists.'))
+            return
+        self._store_new_preset()
+        self.translation_presets[name] = build_default_translation_config()
+        self._new_preset = name
+        self._fill_preset_combo(name)
+        self._apply_translation_config_to_ui(self.translation_presets[name])
 
     def on_save_preset_clicked(self):
         """Handle the save preset clicked event."""
         current_name = self.translation_preset_combo.currentText()
-        if current_name == "Default":
+        if self.translation_preset_combo.currentData() == "default":
             current_name = ""
-            
-        name, ok = QInputDialog.getText(self, "Save Preset", "Enter preset name:", text=current_name)
+
+        name, ok = QInputDialog.getText(self, tr('Save Preset'), tr('Enter preset name:'), text=current_name)
         if ok and name.strip():
             name = name.strip()
-            if name == "Default":
+            if name in ('Default', 'default', tr('Default')):
                 QMessageBox.warning(self, tr('Save Preset'), tr('Cannot overwrite the Default preset.'))
                 return
-            
-            config = self._get_translation_config_from_ui()
-            self.translation_presets[name] = config
-            
-            self.translation_preset_combo.blockSignals(True)
-            self.translation_preset_combo.clear()
-            self.translation_preset_combo.addItem(tr('Default'), tr('default'))
-            for p_name in sorted(self.translation_presets.keys()):
-                self.translation_preset_combo.addItem(p_name, p_name)
-            
-            idx = self.translation_preset_combo.findText(name)
-            if idx != -1:
-                self.translation_preset_combo.setCurrentIndex(idx)
-            self.translation_preset_combo.blockSignals(False)
+
+            self.translation_presets[name] = self._get_translation_config_from_ui()
+            self._new_preset = None
+            self._fill_preset_combo(name)
 
     def on_delete_preset_clicked(self):
         """Handle the delete preset clicked event."""
@@ -233,19 +274,11 @@ class SettingsProviderMixin:
         if current_data == "default":
             QMessageBox.warning(self, tr('Delete Preset'), tr('Cannot delete the Default preset.'))
             return
-            
+
         reply = QMessageBox.question(self, tr('Delete Preset'), f"Are you sure you want to delete the preset '{current_name}'?",
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
-            if current_data in self.translation_presets:
-                del self.translation_presets[current_data]
-            
-            self.translation_preset_combo.blockSignals(True)
-            self.translation_preset_combo.clear()
-            self.translation_preset_combo.addItem(tr('Default'), tr('default'))
-            for p_name in sorted(self.translation_presets.keys()):
-                self.translation_preset_combo.addItem(p_name, p_name)
-            self.translation_preset_combo.setCurrentIndex(0)
-            self.translation_preset_combo.blockSignals(False)
-            
+            self.translation_presets.pop(current_data, None)
+            self._new_preset = None
+            self._fill_preset_combo()
             self._apply_translation_config_to_ui(build_default_translation_config())

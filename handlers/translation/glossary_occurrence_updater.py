@@ -84,6 +84,7 @@ class GlossaryOccurrenceUpdater:
             apply_translation=self._apply_occurrence_translation,
             ai_request_single=lambda occ: self._request_ai_occurrence_update(occ, from_batch=False),
             ai_request_all=self._start_ai_occurrence_batch,
+            navigate_to=self._gh._jump_to_occurrence,
         )
         dialog.finished.connect(self._on_dialog_closed)
         dialog.show()

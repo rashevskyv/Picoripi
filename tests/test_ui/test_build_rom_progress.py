@@ -43,9 +43,10 @@ class _Job(QObject):
     done = pyqtSignal(str)
     cancelled = pyqtSignal()
     failed = pyqtSignal(str)
+    skipped = pyqtSignal(str)
     started = []
 
-    def __init__(self, project_file, target_id, load_rules, export_to=""):
+    def __init__(self, project_file, target_id, load_rules, export_to="", settings_dir=""):
         super().__init__()
         self.target = target_id
         self.interrupted = False
@@ -98,6 +99,14 @@ def test_a_failed_target_is_reported_and_the_next_one_still_builds(qtbot, tmp_pa
     assert shown[0][0] == "critical"
     assert "NUP failed: disk full" in shown[0][1] and "hookshot" in shown[0][1]
     assert opened == [QUrl.fromLocalFile(str(tmp_path / "build"))]
+
+
+def test_a_target_of_another_platform_is_listed_as_skipped(qtbot, tmp_path, monkeypatch):
+    actions, opened, shown = _run(qtbot, tmp_path, monkeypatch, ["iso", "wiiu"])
+    _Job.started[0].done.emit(str(tmp_path / "build" / "iso"))
+    _Job.started[1].skipped.emit("GameCube")
+    assert shown[0][0] == "information"
+    assert "WIIU: skipped, the project is for GameCube" in shown[0][1]
 
 
 def test_cancel_stops_the_run(qtbot, tmp_path, monkeypatch):

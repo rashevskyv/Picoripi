@@ -702,8 +702,69 @@ class GeminiProvider(BaseTranslationProvider):
             finally:
                 self._clear_active_stream_response(response)
 
+ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+ANTHROPIC_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2")
+
+
+class AnthropicProvider(BaseTranslationProvider):
+    """Provider for the Anthropic Messages API."""
+    supports_sessions = True
+    profile = "anthropic"
+    # ponytail: no SSE; translate_stream yields the whole answer at once (the base fallback).
+
+    def __init__(self, settings: Dict[str, Any]) -> None:
+        super().__init__(settings)
+        self.api_key = self.settings.get('api_key') or os.getenv(str(self.settings.get('api_key_env') or ''))
+        self.base_url = (self.settings.get('base_url') or ANTHROPIC_BASE_URL).strip().rstrip('/')
+        self.model = self.settings.get('model')
+        if not self.api_key:
+            raise TranslationProviderError("Anthropic API key is not set.")
+        if not self.model:
+            raise TranslationProviderError("Anthropic model is not set.")
+
+    def translate(self, messages: List[Dict[str, str]], session: Optional[dict] = None, settings_override: Optional[Dict[str, Any]] = None) -> ProviderResponse:
+        current_settings = {**self.settings, **(settings_override or {})}
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "anthropic-version": "2026-10-21",
+        }
+        # No temperature: current Claude models answer 400 to it. max_tokens is required.
+        body: Dict[str, Any] = {
+            "model": current_settings.get('model') or self.model,
+            "max_tokens": current_settings.get('max_output_tokens') or 16000,
+            "messages": [{"role": m['role'], "content": m['content']} for m in messages if m['role'] != 'system'],
+        }
+        system = "\n\n".join(m['content'] for m in messages if m['role'] == 'system')
+        if system:
+            body['system'] = system
+
+        response = self._post(f"{self.base_url}/messages", headers, body,
+                              self._policy(current_settings, default_timeout=300.0))
+        try:
+            data = response.json()
+            # Thinking blocks come first; only the text blocks are the answer.
+            text = "".join(b.get('text', '') for b in data.get('content', []) if b.get('type') == 'text')
+        except (ValueError, AttributeError, TypeError) as e:
+            raise TransportError(f"Failed to parse provider response: {e}", kind=ErrorKind.PARSE,
+                                 status=response.status_code)
+        stop_reason = data.get('stop_reason')
+        if stop_reason == 'refusal':
+            raise TransportError("The model refused this request.", kind=ErrorKind.BAD_REQUEST,
+                                 status=response.status_code)
+        if stop_reason == 'max_tokens':
+            raise TransportError("The answer was cut off: raise Max Output Tokens.", kind=ErrorKind.BAD_REQUEST,
+                                 status=response.status_code)
+        if not text.strip():
+            raise TransportError("AI returned an empty response.", kind=ErrorKind.EMPTY, status=response.status_code)
+        return ProviderResponse(text=text, raw_payload=data, message_id=data.get('id'))
+
+
 def create_translation_provider(provider_key: str, settings: Dict[str, Any]) -> BaseTranslationProvider:
     """Factory function to create a translation provider instance."""
+    if provider_key == 'anthropic':
+        return AnthropicProvider(settings)
+
     if provider_key in ('openai', 'openai compatible', 'openai_compatible'):
         return OpenAIProvider(settings)
 

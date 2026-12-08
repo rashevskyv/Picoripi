@@ -305,8 +305,10 @@ class FontMapLoader:
         # the name of one the plugin ships replaces it.
         pm = getattr(self.mw, 'project_manager', None)
         project_maps = Path(pm.project_dir) / "font_maps" if pm and getattr(pm, 'project_dir', None) else None
+        self._editor_map_names = set()
         if project_maps is not None and project_maps.is_dir():
             for map_file in sorted(project_maps.glob("*.json")):
+                self._editor_map_names.add(map_file.name)
                 try:
                     with map_file.open('r', encoding='utf-8') as f:
                         self.mw.all_font_maps[map_file.name] = json.load(f)
@@ -450,7 +452,10 @@ class FontMapLoader:
         for item in prepared or []:
             if isinstance(item, tuple) and len(item) == 3:
                 name, font_map, font = item
-                self.mw.all_font_maps.setdefault(name, font_map)
+                # The map read from the font itself wins over one the plugin ships (it can be older than the font
+                # and lack letters the translation added); only a map the font editor wrote stays.
+                if name not in getattr(self, "_editor_map_names", ()):
+                    self.mw.all_font_maps[name] = font_map
                 self.mw.all_bfn_fonts[name] = font
 
         # The current map may be no font yet: only the width overrides, or a map that is none of the loaded

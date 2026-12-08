@@ -36,6 +36,7 @@ class SettingsDialog(
         self.detection_checkboxes = {}
         self.translation_config_snapshot = build_default_translation_config()
         self.test_worker = None
+        self._new_preset = None
         self.plugin_changed_requires_restart = False
         self.theme_changed_requires_restart = False
         self.initial_plugin_name = self.mw.active_game_plugin
@@ -51,7 +52,8 @@ class SettingsDialog(
             "openai": 1,
             "ollama_chat": 2,
             "gemini": 3,
-            "perplexity": 4
+            "perplexity": 4,
+            "anthropic": 5
         }
 
         main_layout = QVBoxLayout(self)

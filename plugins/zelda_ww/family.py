@@ -4,8 +4,9 @@ The GameCube folder is the base. A message of HD links to a GameCube message whe
 key: the editor text with tags read in one syntax and colour removed (``family_tags.match_key``). Units with equal
 keys pair in order; a key that repeats gets a count suffix, so the engine's order alignment pairs them exactly.
 
-A linked message lives once, in the base archives (the shared translation). An HD message with no partner lives in
-the project folder "HD only", as an MSBT subset file of its own messages. The HD output is written by
+The HD project has two folders of MSBT subset files: "Shared" (HD messages with a GameCube partner, shown in HD tags)
+and "HD only" (the rest, plus the messages the family file lists under ``separate``). The shared text is the
+GameCube translation; ``sync`` copies an edit of either side to the other. The HD output is written by
 ``write_hd_output``: each message takes its family text (converted to HD tags) or its own subset text.
 
 Sources are recognised by content: GameCube by its 4426 BMG messages, HD by its 68 MSBT files and 5040 messages.
@@ -19,6 +20,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from core.containers.rarc_container import RarcContainer
 from core.family_projects.model import FamilyMember, FamilyPlan
+from core.family_projects.align import key_hash
 from core.family_projects.store import Family as EngineFamily, fanout, links
 from plugins.common.msbt import Msbt
 from utils.atomic_io import atomic_write_bytes
@@ -29,6 +31,8 @@ from .tags import from_editor, to_editor
 GC_ARCHIVE_GLOB = "bmgres*.arc"
 HD_FILE_GLOB = "*.msbt"
 HD_ONLY_FOLDER = "HD only"
+SHARED_FOLDER = "Shared"
+STATE_FILE = "sync_state.json"
 GC_FINGERPRINT = {"messages": 4426, "zel_00.bmg": 4411}
 HD_FINGERPRINT = {"files": 68, "messages": 5040}
 BASE, HD = "gc", "hd"
@@ -98,11 +102,13 @@ def recognise(gc_count: Optional[Dict[str, int]], hd_count: Optional[Dict[str, i
 class FamilyScan:
     """The scanned family: the base units, the HD units and their links. Built by ``scan_family``."""
 
-    def __init__(self, base_folder: Path, hd_folder: Path, project_dir: Optional[Path] = None):
+    def __init__(self, base_folder: Path, hd_folder: Path, project_dir: Optional[Path] = None,
+                 separate: Sequence[str] = ()):
         self.base_folder = base_folder
         self.hd_folder = hd_folder
         self.rules = make_rules(project_dir)
         self.tags = ft.TagMap(ft.load_map())
+        self.separate = frozenset(separate)
         base_rows = [row for archive in gc_archives(base_folder) for row in _gc_editor_texts(archive, self.rules)]
         hd_rows = [row for path in hd_files(hd_folder) for row in _hd_editor_texts(path)]
         self.base_units = self._units(BASE, base_rows, "gc")
@@ -120,7 +126,10 @@ class FamilyScan:
         units = []
         for where, inner, index, text in rows:
             uid = f"{where}/{inner}#{index}" if inner else f"{where}#{index}"
-            units.append(Unit(uid, member, where, inner, index, text, ft.match_key(text, side, self.tags)))
+            key = ft.match_key(text, side, self.tags)
+            if uid in self.separate:
+                key += f"{KEY_SEPARATOR}own"   # worded differently on purpose: never linked to the GameCube message
+            units.append(Unit(uid, member, where, inner, index, text, key))
         return units
 
     def read(self, member: str) -> List[Tuple[str, str]]:
@@ -142,8 +151,10 @@ class FamilyScan:
         return FamilyPlan(members=members, read=self.read)
 
 
-def scan_family(sources: Sequence[str], project_dir: Optional[str] = None) -> FamilyScan:
-    """Recognise the two source folders by content and scan them. Raises ValueError when they do not fit."""
+def scan_family(sources: Sequence[str], project_dir: Optional[str] = None, separate: Sequence[str] = ()) -> FamilyScan:
+    """Recognise the two source folders by content and scan them. Raises ValueError when they do not fit.
+
+    separate: HD message ids (``file.msbt#index``) that stay HD-only although a GameCube message has the same text."""
     rules = make_rules(Path(project_dir) if project_dir else None)
     found: Dict[str, Path] = {}
     for text in sources:
@@ -164,7 +175,7 @@ def scan_family(sources: Sequence[str], project_dir: Optional[str] = None) -> Fa
         found[kind] = folder
     if BASE not in found or HD not in found:
         raise ValueError("the Wind Waker family needs the GameCube and the HD message folders")
-    return FamilyScan(found[BASE], found[HD], Path(project_dir) if project_dir else None)
+    return FamilyScan(found[BASE], found[HD], Path(project_dir) if project_dir else None, separate)
 
 
 def plan_for_sources(sources: Sequence[str], project_dir: Optional[str] = None) -> FamilyPlan:
@@ -173,28 +184,31 @@ def plan_for_sources(sources: Sequence[str], project_dir: Optional[str] = None) 
 
 # -- writing ----------------------------------------------------------------------------------------
 
-def hd_only_subset(family: FamilyScan, source: Path, out: Path) -> int:
-    """Write out/<file>.msbt with the HD-only messages of one HD file. Returns the messages written (0: no file)."""
-    indices = [u.index for u in family.hd_only() if u.where == source.name]
-    if not indices:
+def hd_folder_units(family: FamilyScan, folder: str) -> List[Unit]:
+    """The HD messages of one project folder, in file order: "Shared" (linked to a GameCube message) or "HD only"."""
+    return [u for u in family.hd_units if (u.uid in family.links) == (folder == SHARED_FOLDER)]
+
+
+def hd_subset(family: FamilyScan, folder: str, source: Path, out: Path, texts: Optional[Dict[str, str]] = None) -> int:
+    """Write out/<file>.msbt with the messages of one HD file that belong to ``folder``. texts: uid -> editor text
+    to write instead of the original. Returns the messages written (0: no file)."""
+    units = [u for u in hd_folder_units(family, folder) if u.where == source.name]
+    if not units:
         return 0
     msbt = Msbt(source.read_bytes())
-    texts = [msbt.messages[i] for i in indices]
-    atomic_write_bytes(out, msbt.subset(indices, texts))
-    return len(indices)
+    messages = [from_editor(texts[u.uid]) if texts and u.uid in texts else msbt.messages[u.index] for u in units]
+    atomic_write_bytes(out, msbt.subset([u.index for u in units], messages))
+    return len(units)
 
 
-def build_sources(family: FamilyScan, root: Path) -> Tuple[int, int]:
-    """The project source root: the GameCube archives as they are, and the HD-only subsets. Returns (archives, messages)."""
+def build_sources(family: FamilyScan, root: Path) -> Dict[str, int]:
+    """The HD project's source root: the HD messages as "Shared" and "HD only" subsets. Returns messages per folder."""
     root.mkdir(parents=True, exist_ok=True)
-    archives = 0
-    for archive in gc_archives(family.base_folder):
-        atomic_write_bytes(root / archive.name, archive.read_bytes())
-        archives += 1
-    messages = 0
-    for path in hd_files(family.hd_folder):
-        messages += hd_only_subset(family, path, root / HD_ONLY_FOLDER / path.name)
-    return archives, messages
+    counts = {SHARED_FOLDER: 0, HD_ONLY_FOLDER: 0}
+    for folder in counts:
+        for path in hd_files(family.hd_folder):
+            counts[folder] += hd_subset(family, folder, path, root / folder / path.name)
+    return counts
 
 
 def _write_gc_archives(family: FamilyScan, out: Path, texts: Dict[str, str], always: bool = False) -> int:
@@ -253,6 +267,9 @@ def write_hd_output(family: FamilyScan, store: dict, translation_root: Path, out
             if uid in family.links:
                 gc_text = fam_out.get(uid)
                 text = ft.gc_to_hd(gc_text, family.tags)[0] if gc_text is not None else None
+                if text is not None and not any(ft._is_colour(token) for token in tokens):
+                    # the HD original has no colour here: keep it so, whatever colour the GameCube text has
+                    text = to_editor([token for token in from_editor(text) if not ft._is_colour(token)])
             elif uid in own:
                 text = own[uid]
             if text is None or text == to_editor(tokens):
@@ -274,6 +291,69 @@ def count_units(family: FamilyScan) -> Dict[str, int]:
             "linked": len(family.links)}
 
 
+def _shared_texts(family: FamilyScan, translation_root: Path) -> Dict[str, str]:
+    """HD message id -> editor text, read from the "Shared" subset files of the HD project's translation root."""
+    texts: Dict[str, str] = {}
+    for path in hd_files(family.hd_folder):
+        units = [u for u in hd_folder_units(family, SHARED_FOLDER) if u.where == path.name]
+        copy = translation_root / SHARED_FOLDER / path.name
+        if units and copy.is_file():
+            texts.update({u.uid: to_editor(tokens) for u, tokens in zip(units, Msbt(copy.read_bytes()).messages)})
+    return texts
+
+
+def sync(family: FamilyScan, root: Path, config: dict) -> Tuple[dict, List[str], Dict[str, int]]:
+    """Bring the GameCube translation and the HD project's "Shared" folder to one text per linked message.
+
+    The shared text lives in the GameCube translation archives (``gc_translation``). The HD project shows it in HD tags
+    in the "Shared" subset files. ``sync_state.json`` keeps what each side held at the last sync, so a side that
+    changed since then wins; when both changed, the GameCube text wins. Returns (store, warnings, counts).
+    """
+    from core.family_projects.align import key_hash
+    from core.family_projects.store import save_store
+    import json
+
+    translation_root = root / config["family_project"]["translation"]
+    gc_root = (root / config["gc_translation"]).resolve()
+    state_path = root / STATE_FILE
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
+    store, warnings = pull(family, _load_store_for(root, config), gc_root)
+    gc_texts = store["texts"].setdefault(BASE, {})
+    shared = _shared_texts(family, translation_root)
+    keys = dict(family.engine.units[BASE])
+    counts = {"from_hd": 0, "to_hd": 0, "conflicts": 0}
+    wanted: Dict[str, str] = {}
+    for hd_uid, (_parent, gc_uid) in family.links.items():
+        gc_text = gc_texts.get(gc_uid, {}).get("text", "")
+        seen, own = state.get(hd_uid), shared.get(hd_uid)
+        if seen is not None and own is not None and own != seen["hd"]:       # edited in the HD project
+            if gc_text != seen["gc"]:
+                counts["conflicts"] += 1
+                warnings.append(f"{hd_uid}: edited on both sides since the last sync; the GameCube text is kept")
+            else:
+                new_text, missing = ft.hd_to_gc(own, family.tags)
+                if missing:
+                    warnings.append(f"{hd_uid}: unmapped tags {missing}; the HD edit is not shared")
+                elif new_text != gc_text:
+                    gc_texts[gc_uid] = {"source": key_hash(keys[gc_uid]), "text": new_text}
+                    gc_text = new_text
+                    counts["from_hd"] += 1
+        wanted[hd_uid] = ft.gc_to_hd(gc_text, family.tags)[0] if gc_text else family.unit(hd_uid).text
+        state[hd_uid] = {"gc": gc_text, "hd": wanted[hd_uid]}
+    if counts["from_hd"]:
+        push_base(family, store, gc_root)
+    for path in hd_files(family.hd_folder):
+        names = [u.uid for u in hd_folder_units(family, SHARED_FOLDER) if u.where == path.name]
+        changed = [uid for uid in names if shared.get(uid) != wanted[uid]]
+        if changed:
+            counts["to_hd"] += len(changed)
+            hd_subset(family, SHARED_FOLDER, path, translation_root / SHARED_FOLDER / path.name, wanted)
+    save_store(root / config.get("store", "family_translations.json"), store)
+    from utils.atomic_io import atomic_write_json
+    atomic_write_json(state_path, state, ensure_ascii=False)
+    return store, warnings, counts
+
+
 # -- project and command line ----------------------------------------------------------------------
 
 PROJECT_PLUGIN = "zelda_tww"
@@ -282,32 +362,71 @@ PROJECT_PLUGIN = "zelda_tww"
 def _copy_missing_subsets(family: FamilyScan, source_root: Path, translation_root: Path) -> int:
     """The translation copy of each HD-only subset: the source copy until the translator edits it."""
     copied = 0
-    for path in sorted((source_root / HD_ONLY_FOLDER).glob("*.msbt")) if (source_root / HD_ONLY_FOLDER).is_dir() else []:
-        target = translation_root / HD_ONLY_FOLDER / path.name
-        if not target.exists():
-            atomic_write_bytes(target, path.read_bytes())
-            copied += 1
+    for folder in (SHARED_FOLDER, HD_ONLY_FOLDER):
+        for path in sorted((source_root / folder).glob("*.msbt")) if (source_root / folder).is_dir() else []:
+            target = translation_root / folder / path.name
+            if not target.exists():
+                atomic_write_bytes(target, path.read_bytes())
+                copied += 1
     return copied
 
 
+def run_sync(config: dict, root: Path) -> Tuple[Dict[str, int], int, List[str]]:
+    """``sync`` and the HD output. Returns (counts, HD files written, warnings)."""
+    fam = config["family_project"]
+    sources = [str((root / entry).resolve()) for entry in config["sources"]]
+    family = scan_family(sources, str(root / fam["dir"]), config.get("separate", ()))
+    store, warnings, counts = sync(family, root, config)
+    written, hd_warnings = write_hd_output(family, store, root / fam["translation"],
+                                           root / config.get("hd_output", "family_out/hd/Message"))
+    return counts, written, warnings + hd_warnings
+
+
+def family_file_for(project_dir: str) -> Optional[Path]:
+    """The ``family.json`` whose GameCube or HD project is ``project_dir``, or None."""
+    import json
+    import os
+
+    folder = Path(project_dir)
+    for candidate in (folder.parent / "family.json", folder.parent.parent / "_family" / "family.json"):
+        if not candidate.is_file():
+            continue
+        config = json.loads(candidate.read_text(encoding="utf-8"))
+        if "gc_project" not in config:
+            continue
+        root = candidate.parent
+        projects = [root / config["family_project"]["dir"], root / config["gc_project"]]
+        if any(p.is_dir() and os.path.samefile(p, folder) for p in projects):
+            return candidate
+    return None
+
+
+def sync_after_save(project_dir: str) -> Optional[Dict[str, int]]:
+    """After the GameCube or the HD project saved: copy the edit to the other one. None: not a family project."""
+    import json
+
+    path = family_file_for(project_dir)
+    if path is None:
+        return None
+    return run_sync(json.loads(path.read_text(encoding="utf-8")), path.parent)[0]
+
+
 def command_project(config: dict, root: Path) -> Dict[str, int]:
-    """Build the source roots, the translation roots and the family .uiproj. Returns the messages per folder."""
-    from plugins.zelda_bmg.family_project import create_project, carry_project_data
+    """Build the source roots, the translation roots and the HD .uiproj. Returns the messages per folder."""
+    from plugins.zelda_bmg.family_project import create_project
 
     fam = config["family_project"]
     project_dir, source_root, translation_root = root / fam["dir"], root / fam["source"], root / fam["translation"]
     sources = [str((root / entry).resolve()) for entry in config["sources"]]
-    family = scan_family(sources, str(project_dir) if project_dir.exists() else None)
+    family = scan_family(sources, str(project_dir) if project_dir.exists() else None, config.get("separate", ()))
     build_sources(family, source_root)
     _copy_missing_subsets(family, source_root, translation_root)
-    store = _load_store_for(root, config)
-    push_base(family, store, translation_root)
+    sync(family, root, config)
     rules = make_rules(project_dir)
     carry = root / fam["carry_from"] if fam.get("carry_from") else None
+    # create_project carries the translation map and the settings of the GameCube project (no message metadata).
     create_project(project_dir, source_root, translation_root, fam.get("name", "Wind Waker family"), rules,
                    carry_from=carry, plugin_name=PROJECT_PLUGIN)
-    if carry is not None:
-        carry_project_data(carry, project_dir)
     return count_project(project_dir, rules)
 
 
@@ -329,7 +448,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     import json
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["plan", "project", "push", "verify"])
+    parser.add_argument("command", choices=["plan", "project", "sync", "verify"])
     parser.add_argument("family", type=Path, help="path to the family file (json)")
     args = parser.parse_args(argv)
     config_path = args.family.resolve()
@@ -345,21 +464,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     fam = config["family_project"]
     project_dir, translation_root = root / fam["dir"], root / fam["translation"]
-    family = scan_family(sources, str(project_dir))
-    if args.command == "push":
-        from core.family_projects.store import save_store
-        store, pull_warnings = pull(family, _load_store_for(root, config), translation_root)
-        save_store(root / config.get("store", "family_translations.json"), store)
-        base_files, warnings = push_base(family, store, translation_root)
-        warnings = pull_warnings + warnings
-        hd_files_written, hd_warnings = write_hd_output(family, store, translation_root,
-                                                        root / config.get("hd_output", "family_out/hd/Message"))
-        print(f"push: {base_files} GameCube BMG files, {hd_files_written} HD MSBT files")
-        for line in warnings + hd_warnings:
+    if args.command == "sync":
+        counts, written, warnings = run_sync(config, root)
+        print(f"sync: {counts['from_hd']} HD edits to GameCube, {counts['to_hd']} texts to the HD project, "
+              f"{counts['conflicts']} conflicts, {written} HD MSBT files")
+        for line in warnings:
             print("  warning:", line)
         return 0
+    family = scan_family(sources, str(project_dir), config.get("separate", ()))
     print("plan:", count_units(family))
     print("project:", count_project(project_dir, make_rules(project_dir)))
+    shared, texts = _shared_texts(family, translation_root), {u.uid: u.text for u in family.hd_units}
+    print("shared messages that differ from the original HD text:", sum(1 for k, v in shared.items() if v != texts[k]))
     return 0
 
 
@@ -380,11 +496,19 @@ def read_base_translations(family: FamilyScan, translation_root: Path) -> Dict[s
 
 
 def pull(family: FamilyScan, store: dict, translation_root: Path) -> Tuple[dict, List[str]]:
-    """The store rebuilt from the translator's shared (GameCube) edits. Returns (store, warnings)."""
+    """The store rebuilt from the translator's shared (GameCube) edits. Returns (store, warnings).
+
+    An HD text of the old store that differs from its GameCube partner (an HD override) stays while its HD source
+    is unchanged: no editor shows it, so a rebuild must not drop it.
+    """
     from core.family_projects.store import seed
 
     translations = {BASE: read_base_translations(family, translation_root)}
-    return seed(family.engine, translations)
+    fresh, warnings = seed(family.engine, translations)
+    for uid, entry in store.get("texts", {}).get(HD, {}).items():
+        if uid in family.links and entry["source"] == key_hash(dict(family.engine.units[HD])[uid]):
+            fresh["texts"].setdefault(HD, {})[uid] = entry
+    return fresh, warnings
 
 
 if __name__ == "__main__":

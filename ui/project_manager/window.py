@@ -75,10 +75,10 @@ ISSUE_TEXT = {
     "translation_missing": "The translation files path does not exist.",
 }
 FLAG_LABELS = {"built": "Built", "verified_in_game": "Verified in game"}
-COLUMNS = ("Project name", "Platform", "Series", "Plugin", "Progress", "Last opened", "Status")
+COLUMNS = ("Project name", "Platform", "Series", "Plugin", "Progress", "Last opened", "Status", "Path")
 PROGRESS_COLUMN = COLUMNS.index("Progress")
 LIST_ICON_SIZE = 64
-LIST_COLUMN_WIDTHS = (340, 70, 120, 130, 170, 110)  # the last column (Status) takes the rest
+LIST_COLUMN_WIDTHS = (340, 70, 120, 130, 170, 110, 170)  # the last column (Path) takes the rest
 SEARCH_DELAY_MS = 150  # the list filters this long after the last key press
 
 
@@ -1040,6 +1040,7 @@ class ProjectManagerDialog(QDialog):
             ProjectManagerDialog._progress_text(row),
             format_modified(row["last_opened"]),
             ProjectManagerDialog._status_text(row),
+            str(Path(row["path"]).parent),
         ]
 
     @staticmethod

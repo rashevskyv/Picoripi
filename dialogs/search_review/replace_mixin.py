@@ -6,6 +6,7 @@ from utils.thread_utils import single_shot
 from PyQt6.QtCore import Qt, QTimer
 
 from dialogs.search.search_utils import adjust_replacement_case
+from utils.search_text import raw_tag_query, suggest_smart_translation
 
 
 class ReplaceMixin:
@@ -66,15 +67,26 @@ class ReplaceMixin:
     def skip_match(self):
         self.go_to_next_item()
 
+    def _replacement_for(self, word: str) -> str:
+        """What replaces the matched ``word``. A tag alias the user types (``{F:Link}``) is stored as the game tag.
+        With Fuzzy on, a match that is another form of the query word keeps its ending the way the glossary's
+        replace does (``suggest_smart_translation``: the matched form's ending is kept when the stems line up;
+        otherwise the plain replacement)."""
+        main_window = self._find_main_window()
+        replacement = raw_tag_query(self.replace_input.text(), getattr(main_window, 'default_tag_mappings', None))
+        query = self.find_input.text()
+        if self.fuzzy_checkbox.isChecked() and replacement and word.lower() != query.lower():
+            inflected = suggest_smart_translation(word, query, replacement)
+            if inflected != word:
+                replacement = inflected
+        return adjust_replacement_case(word, replacement, self.match_case_replace_checkbox.isChecked())
+
     def replace_match(self):
         if self.current_item_index >= len(self.items_to_review):
             return
 
-        replacement = self.replace_input.text()
         start, end, word, line_idx = self.items_to_review[self.current_item_index]
-
-        match_case = self.match_case_replace_checkbox.isChecked()
-        adjusted_replacement = adjust_replacement_case(word, replacement, match_case)
+        adjusted_replacement = self._replacement_for(word)
 
         self.current_text = self.current_text[:start] + adjusted_replacement + self.current_text[end:]
         self.text_edit.setPlainText(self.current_text)
@@ -93,21 +105,67 @@ class ReplaceMixin:
         if not self.items_to_review:
             return
 
-        replacement = self.replace_input.text()
-        match_case = self.match_case_replace_checkbox.isChecked()
+        self._apply_replacements([self._replacement_for(word) for _, _, word, _ in self.items_to_review])
 
-        # Sort items in reverse order to replace without shifting offsets of previous ones
-        sorted_items = sorted(self.items_to_review, key=lambda x: x[0], reverse=True)
+    def replace_with_wizard(self):
+        """Walk every match in the glossary's update screen: see the string, edit the replacement, apply or skip.
+        The screen works on the project's own strings (whole, not one line); the search list is rebuilt when it closes."""
+        if not self.items_to_review:
+            return
+        from components.glossary_translation_update_dialog import GlossaryTranslationUpdateDialog
+        from core.glossary_manager import GlossaryOccurrence
+        self.save_changes_to_project()
+        main_window = self._find_main_window()
+        mappings = getattr(main_window, 'default_tag_mappings', None)
+        occurrences, seen = [], set()
+        for _start, _end, _word, line_idx in self.items_to_review:
+            b_idx = self.block_indices[line_idx] if self.block_indices else self.block_idx
+            key = (b_idx, self.line_numbers[line_idx] if self.line_numbers else line_idx)
+            if key not in seen:
+                seen.add(key)
+                occurrences.append(GlossaryOccurrence(None, key[0], key[1], 0, 0, 0, ""))
+        processor = main_window.data_processor
 
-        temp_text = self.current_text
-        for start, end, word, _ in sorted_items:
-            adjusted_replacement = adjust_replacement_case(word, replacement, match_case)
-            temp_text = temp_text[:start] + adjusted_replacement + temp_text[end:]
+        def original(occ):
+            return processor._get_string_from_source(
+                occ.block_idx, occ.string_idx, main_window.data_store.data, "original_for_translation") or ""
 
-        self.current_text = temp_text
-        self.text_edit.setPlainText(self.current_text)
-        self.items_to_review.clear()
+        def current(occ):
+            return processor.get_current_string_text(occ.block_idx, occ.string_idx)[0] or ""
 
+        def apply(occ, text):
+            processor.update_edited_data(occ.block_idx, occ.string_idx, text, skip_ui_refresh=True)
+            store = main_window.data_store
+            if store.physical_block_idx == occ.block_idx and store.current_string_idx == occ.string_idx:
+                main_window.ui_updater.update_text_views()
+            main_window.ui_updater.update_block_item_text_with_problem_count(occ.block_idx)
+
+        self._wizard_dialog = GlossaryTranslationUpdateDialog(
+            parent=self, term=self.find_input.text(),
+            old_translation=raw_tag_query(self.find_input.text(), mappings),
+            new_translation=raw_tag_query(self.replace_input.text(), mappings),
+            occurrences=occurrences, get_original_text=original, get_current_translation=current,
+            apply_translation=apply,
+            navigate_to=lambda occ: self._navigate_to_block_and_string(occ.block_idx, occ.string_idx))
+        self._wizard_dialog.finished.connect(lambda *_: self.perform_search())
+        self._wizard_dialog.show()
+
+    def _apply_replacements(self, replacements) -> None:
+        """Apply ``replacements`` (one per match, None = leave it) and keep the unreplaced matches at their new offsets."""
+        order = sorted(range(len(self.items_to_review)), key=lambda i: self.items_to_review[i][0])
+        text, shift, kept = self.current_text, 0, []
+        for i in order:
+            start, end, word, line_idx = self.items_to_review[i]
+            new = replacements[i]
+            if new is None:
+                kept.append((start + shift, end + shift, word, line_idx))
+                continue
+            text = text[:start + shift] + new + text[end + shift:]
+            shift += len(new) - (end - start)
+        self.current_text = text
+        self.text_edit.setPlainText(text)
+        self.items_to_review[:] = kept
+        self.current_item_index = 0
         self.pre_highlight_all_matches()
         self.show_current_item()
 

@@ -77,6 +77,22 @@ def issue_summary(project: str, block: Optional[int] = None, problem: Optional[s
     }
 
 
+class _ProjectHolder:
+    """What plugin hooks read from the main window during a fit check: the project manager with the project loaded
+    (without the load's one-time folder migration, which saves the ``.uiproj``), so a plugin finds a block's file;
+    an empty data store (no text is loaded)."""
+
+    def __init__(self, project: Path, document: Dict[str, Any]):
+        from core.data_store import AppDataStore
+        from core.project_manager import ProjectManager
+        from core.project_models import Project
+
+        self.data_store = AppDataStore()
+        self.project_manager = ProjectManager()
+        self.project_manager.project_dir, self.project_manager.project_file_path = str(project.parent), str(project)
+        self.project_manager.project = Project.from_dict(document)
+
+
 class _FitProject:
     """What a fit check needs from one project, read once: rules, settings, translation fonts, source BMGs."""
 
@@ -89,7 +105,7 @@ class _FitProject:
         self.metadata = document.get("metadata") or {}
         self.blocks = document.get("blocks") or []
         self.plugin = document.get("plugin_name") or "default_plugin"
-        self.rules = default_load_rules(self.plugin)
+        self.rules = default_load_rules(self.plugin, _ProjectHolder(project, document))
         settings_path = project.parent / "project_settings.json"
         self.settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
         # The editor reads the project's translation map first, then the plugin's (font_map_loader).
@@ -169,17 +185,17 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
         warn, hard = resolve_width_limits({}, rules, block, string, default_warn, default_max)
         font_map = fit.font_maps.get(str(layout.get("font_file") or ""), first_font)
         lines = []
-        # A game with window context measures the whole message at once (one number per line); else each line alone.
-        whole = rules.line_widths(text, font_map) if hasattr(rules, "line_widths") else None
-        for index, line in enumerate(text.split("\n")):
-            if whole is not None and index < len(whole):
-                width = whole[index]
-            else:
-                width = rules.calculate_string_width_override(line, font_map) if hasattr(rules, "calculate_string_width_override") else None
-            if width is None:
-                width = calculate_string_width(line, font_map)
-            lines.append({"text": line, "px": int(width), "over_warn": width > warn, "over_max": width > hard})
-        with analyzer_string_context(analyzer, block, string):
+        with analyzer_string_context(analyzer, block, string):   # a plugin may measure in the font of this message
+            # A game with window context measures the whole message at once (one number per line); else each line alone.
+            whole = rules.line_widths(text, font_map) if hasattr(rules, "line_widths") else None
+            for index, line in enumerate(text.split("\n")):
+                if whole is not None and index < len(whole):
+                    width = whole[index]
+                else:
+                    width = rules.calculate_string_width_override(line, font_map) if hasattr(rules, "calculate_string_width_override") else None
+                if width is None:
+                    width = calculate_string_width(line, font_map)
+                lines.append({"text": line, "px": int(width), "over_warn": width > warn, "over_max": width > hard})
             sublines = analyzer.analyze_data_string(text, font_map, warn, hard) or []
         found = sorted({pid for subline in sublines for pid in subline})
         if source and analyzer.check_tags_mismatch(source, text) is True:

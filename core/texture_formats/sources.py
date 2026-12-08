@@ -402,7 +402,7 @@ def _sources_in(descriptor: Dict[str, Any], source_path: str, translation_path: 
                 label=f"{label}: {title}" if label else title, format=fmt, source_path=source_path,
                 translation_path=translation_path, member=member, params=params,
                 kind=str(descriptor.get("kind") or ""), index=index, name=texture.name,
-                pixel_format=texture.pixel_format, size=texture.image.size, mipmaps=texture.mipmaps,
+                pixel_format=texture.pixel_format, size=texture.size, mipmaps=texture.mipmaps,
                 key=_key(source_root, source_path, member, texture, index, many, params), original_bytes=original_bytes))
     return found
 

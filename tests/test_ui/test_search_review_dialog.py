@@ -360,3 +360,91 @@ def test_lnet_keyboard_handler_dialog_fallback(qapp):
     dialog.close()
     mw.close()
 
+
+
+def test_SearchReviewDialog_alias_tag_is_found_and_replaced_by_a_word(qapp):
+    from types import SimpleNamespace
+    text = "Але {escape:0:0000} урятував\nНічого"
+    dialog = SearchReviewDialog(None, text, "{F:Link}", line_numbers=[0, 1], ignore_tags=False)
+    window = SimpleNamespace(default_tag_mappings={"{F:Link}": "{escape:0:0000}"})
+    dialog._find_main_window = lambda: window
+    dialog.find_matches()
+    assert [item[2] for item in dialog.items_to_review] == ["{escape:0:0000}"]
+    dialog.replace_input.setText("Лінк")
+    dialog.replace_all_matches()
+    assert dialog.current_text.startswith("Але Лінк урятував")
+
+
+def test_SearchReviewDialog_replace_text_may_be_an_alias_tag(qapp):
+    from types import SimpleNamespace
+    dialog = SearchReviewDialog(None, "Але Лінк урятував", "Лінк", line_numbers=[0])
+    dialog._find_main_window = lambda: SimpleNamespace(default_tag_mappings={"{F:Link}": "{escape:0:0000}"})
+    dialog.find_matches()
+    dialog.replace_input.setText("{F:Link}")
+    dialog.replace_all_matches()
+    assert dialog.current_text == "Але {escape:0:0000} урятував"
+
+
+def test_SearchReviewDialog_tag_query_searches_with_tags_kept(qtbot):
+    from dialogs.search_review_dialog import SearchReviewDialog
+    dialog = SearchReviewDialog(None, "Hi {escape:0:0000}!", "{escape:0:0000}", line_numbers=[0], ignore_tags=True)
+    qtbot.addWidget(dialog)
+    assert dialog.ignore_tags is False
+    dialog.find_matches()
+    assert len(dialog.items_to_review) == 1
+
+
+def test_SearchReviewDialog_apply_replacements_keeps_unticked_matches_at_new_offsets(qtbot):
+    from dialogs.search_review_dialog import SearchReviewDialog
+    dialog = SearchReviewDialog(None, "Link and Link and Link", "Link", line_numbers=[0], ignore_tags=False)
+    qtbot.addWidget(dialog)
+    dialog.find_matches()
+    dialog._apply_replacements(["Лінк", None, "Лінка"])
+    assert dialog.current_text == "Лінк and Link and Лінка"
+    assert [(s, e) for s, e, _, _ in dialog.items_to_review] == [(9, 13)]
+
+
+def test_SearchReviewDialog_wizard_edits_whole_project_strings_and_double_click_navigates(qtbot, monkeypatch):
+    from types import SimpleNamespace
+    from dialogs.search_review_dialog import SearchReviewDialog
+    dialog = SearchReviewDialog(None, "Hi {escape:0:0000}!\nBye {escape:0:0000}.", "{F:Link}", line_numbers=[0, 1], ignore_tags=False, block_idx=0)
+    qtbot.addWidget(dialog)
+    edited = {}
+    texts = {(0, 0): "Hi {escape:0:0000}!\nSecond line", (0, 1): "Bye {escape:0:0000}."}
+    window = SimpleNamespace(
+        default_tag_mappings={"{F:Link}": "{escape:0:0000}"},
+        data_store=SimpleNamespace(data=[["a", "b"]], physical_block_idx=-1, current_string_idx=-1),
+        data_processor=SimpleNamespace(
+            _get_string_from_source=lambda b, s, d, n: "orig",
+            get_current_string_text=lambda b, s: (edited.get((b, s), texts[(b, s)]), "x"),
+            update_edited_data=lambda b, s, t, skip_ui_refresh=False: edited.__setitem__((b, s), t)),
+        ui_updater=SimpleNamespace(update_block_item_text_with_problem_count=lambda b: None),
+    )
+    jumps = []
+    monkeypatch.setattr(dialog, "_find_main_window", lambda: window)
+    monkeypatch.setattr(dialog, "save_changes_to_project", lambda *a, **k: None)
+    monkeypatch.setattr(dialog, "perform_search", lambda: None)
+    monkeypatch.setattr(dialog, "_navigate_to_block_and_string", lambda b, s: jumps.append((b, s)))
+    dialog.find_matches()
+    dialog.replace_input.setText("Лінк")
+    dialog.replace_with_wizard()
+    wizard = dialog._wizard_dialog
+    qtbot.addWidget(wizard)
+    assert wizard._translation_edit.toPlainText() == "Hi Лінк!\nSecond line"
+    wizard._apply_current(next_item=False)
+    assert edited == {(0, 0): "Hi Лінк!\nSecond line"}
+    wizard._on_occurrence_double_clicked(None)
+    assert jumps == [(0, 0)]
+
+
+def test_glossary_update_dialog_replacement_is_editable(qtbot):
+    from types import SimpleNamespace
+    from components.glossary_translation_update_dialog import GlossaryTranslationUpdateDialog
+    occ = SimpleNamespace(block_idx=0, string_idx=0, line_idx=0)
+    dialog = GlossaryTranslationUpdateDialog(
+        parent=None, term="{F:Link}", old_translation="{escape:0:0000}", new_translation="", occurrences=[occ],
+        get_original_text=lambda o: "orig", get_current_translation=lambda o: "Ти {escape:0:0000}, так?",
+        apply_translation=lambda o, t: None)
+    qtbot.addWidget(dialog)
+    dialog._new_translation_edit.setText("Лінк")
+    assert dialog._translation_edit.toPlainText() == "Ти Лінк, так?"

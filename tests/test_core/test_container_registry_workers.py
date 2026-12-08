@@ -39,3 +39,11 @@ def test_worker_process_opens_a_plugin_container():
         assert pool.submit(_opened, b"FAKE data").result(timeout=60) == "FakeContainer"
     with ProcessPoolExecutor(max_workers=1) as pool:   # without the initializer the worker does not know it
         assert pool.submit(_opened, b"FAKE data").result(timeout=60) == ""
+
+
+def test_worker_gets_the_container_by_name_not_by_pickled_class():
+    ContainerManager.register(FakeContainer)
+    names = ContainerManager.registered_names()
+    assert (FakeContainer.__module__, "FakeContainer") in names
+    with ProcessPoolExecutor(max_workers=1, initializer=ContainerManager.register_names, initargs=(names,)) as pool:
+        assert pool.submit(_opened, b"FAKE data").result(timeout=60) == "FakeContainer"

@@ -148,6 +148,28 @@ def test_dusk_mod_is_a_zip_with_mod_json_and_overlay_at_the_disc_paths(tmp_path)
     assert manifest["id"] == build.DUSK_ID
 
 
+def test_dusk_mod_from_a_full_res_copy_takes_every_changed_file_and_the_project_metadata(tmp_path):
+    _image, root = _gc_project(tmp_path)
+    _write(root / "files/res/Object/Logo.arc", b"LOGO-EN")
+    res = tmp_path / "UA" / "res"
+    for rel in ("Msgus/bmgres1.arc", "Msgus/bmgres2.arc", "Fontus/fontres.arc"):
+        _write(res / rel, (root / "files/res" / rel).read_bytes())
+    _write(res / "Object/Logo.arc", b"LOGO-UA")
+    project = tmp_path / "project"
+    _write(project / "game.uiproj", b"{}")
+    _write(project / "dusk_mod" / "mod.json", json.dumps({"version": "1.7.0", "author": "Team"}).encode())
+    _write(project / "dusk_mod" / "res" / "icon.png", b"PNG")
+    out = project / "build" / ".dusk_mod-tmp"
+    out.mkdir(parents=True)
+
+    result = Path(build.build_dusk_mod(str(root / "files/res/Msgus"), str(res / "Msgus"), str(out), _noop, _never))
+
+    with zipfile.ZipFile(result) as bundle:
+        assert set(bundle.namelist()) == {"mod.json", "res/icon.png", "overlay/res/Object/Logo.arc"}
+        manifest = json.loads(bundle.read("mod.json"))
+    assert (manifest["id"], manifest["version"], manifest["author"]) == (build.DUSK_ID, "1.7.0", "Team")
+
+
 def test_dusk_mod_without_a_changed_file_is_refused(tmp_path):
     _image, root = _gc_project(tmp_path)
     out = tmp_path / "out"
@@ -248,3 +270,19 @@ def test_wind_waker_inherits_the_base_class_but_no_twilight_princess_target():
     from plugins.zelda_tww.rules import GameRules as WindWakerRules
     ids = [target["id"] for target in WindWakerRules().get_build_targets()]
     assert ids == ["iso", "bluewake"]
+
+
+def test_a_dolphin_tree_with_the_mark_in_its_files_root_builds_the_disc(tmp_path):
+    """Dolphin's "Extract Entire Disc" writes the files root itself (root/res/Msgus), with no files/ folder."""
+    image, unpacked = _gc_project(tmp_path)
+    root = tmp_path / "dolphin" / "root"
+    _write(root / "res/Msgus/bmgres1.arc", (unpacked / "files/res/Msgus/bmgres1.arc").read_bytes())
+    disc_source.write_source_mark(root, image)
+    new = build_rarc({"zel_01.bmg": b"UA"})
+    trn = _write(tmp_path / "translation" / "bmgres1.arc", new).parent
+    out = tmp_path / "out"
+    out.mkdir()
+
+    result = build.build_gc_iso(str(root / "res/Msgus"), str(trn), str(out), _noop, _never)
+
+    assert _disc_file(Path(result), "files/res/Msgus/bmgres1.arc") == new

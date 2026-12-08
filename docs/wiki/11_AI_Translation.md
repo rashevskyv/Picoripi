@@ -40,10 +40,12 @@ A single-string request also carries an `Addressee:` line when the plugin knows 
 | Field | Values |
 |-------|--------|
 | Target Language | e.g. Ukrainian, Spanish, German |
-| Active Provider | Disabled · OpenAI Compatible · Ollama Chat · Gemini · Perplexity |
-| Preset | Save Preset / Delete Preset (saving an existing name overwrites it) |
+| Active Provider | Disabled · OpenAI Compatible · Anthropic · Ollama Chat · Gemini · Perplexity |
+| Preset | New Preset (name, then provider, key and model) / Save Preset / Delete Preset (saving an existing name overwrites it). Saving does not need a passed test |
 | Parallel Requests | 1–16, default 6. Concurrent requests during batch/chunked translation |
 | Test Provider | One tiny request. Disabled while provider is Disabled |
+
+**Anthropic:** API Key, API Key Env Var (empty), Endpoint `https://api.anthropic.com/v1`, Model (list or your own ID, default `claude-sonnet-5-5`), Max Output Tokens (0 = 16000), Request Timeout 300 s. No temperature: current Claude models reject it.
 
 **OpenAI Compatible** (use this for Web2API):
 

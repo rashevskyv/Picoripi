@@ -39,7 +39,7 @@ def _handler(tmp_path, series_rows, project_rows):
         data_store=SimpleNamespace(data=[["Talk to Beedle"]]),
         statusBar=None,
     )
-    main_handler = SimpleNamespace(mw=mw, data_processor=None, ui_updater=None, _cached_glossary="")
+    main_handler = SimpleNamespace(mw=mw, data_processor=SimpleNamespace(get_current_string_text=lambda b, s: ("", "original_data")), ui_updater=None, _cached_glossary="")
     handler = GlossaryHandler(main_handler)
     glossary_path = _write(tmp_path / "glossary.json", project_rows)
     handler.glossary_manager.load_from_text(
@@ -190,3 +190,10 @@ def test_prompts_put_series_rows_after_the_project_glossary_and_only_for_missing
         assert "| Beedle | Бідл |" in user
     assert single_user.index("GLOSSARY (use with absolute priority)") < single_user.index("SERIES GLOSSARY (lower priority")
     assert '"series_glossary": "Lower priority than the project glossary' in batch_user
+
+
+def test_series_tab_shows_where_its_terms_occur_in_the_open_project(qtbot, tmp_path):
+    handler, _, _ = _handler(tmp_path, series_rows=[{"original": "Beedle", "translation": "Бідл"}], project_rows=[])
+    handler._attach_series_page()
+    page = handler.series_pages[0]
+    qtbot.waitUntil(lambda: len(page._occurrences.get("Beedle", [])) == 1, timeout=5000)

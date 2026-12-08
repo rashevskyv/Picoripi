@@ -181,8 +181,13 @@ class GameRules(TwilightPrincessRules):
         from plugins.zelda_ww.family import plan_for_sources
         return plan_for_sources(sources, project_dir)
 
+    def after_project_saved(self, project_dir: str) -> None:
+        """The GameCube and the HD project share their messages: copy the edit to the other one."""
+        from plugins.zelda_ww.family import sync_after_save
+        sync_after_save(project_dir)
+
     def prepare_save_context(self, context) -> None:
-        """The banner is written over its current file; an MSBT over the one loaded; a BMG as the Twilight Princess rules do it."""
+        """The banner and an MSBT are written over their current file; a BMG as the Twilight Princess rules do it."""
         self._banner = None
         self._msbt_save = None
         name = str(context.relative_path).lower()
@@ -190,7 +195,11 @@ class GameRules(TwilightPrincessRules):
             self._banner = next(iter(context.existing_versions()), None) or self._banner_loaded
             return
         if name.endswith(".msbt"):
-            self._msbt_save = self._msbt
+            # The file being saved, never the last one loaded: another file's MSBT (or none) would be written here.
+            data = next((v for v in context.existing_versions() if bytes(v[:8]) == MSBT_MAGIC), None)
+            if data is None:
+                raise ValueError(f"No readable MSBT to save into: {context.relative_path}")
+            self._msbt_save = Msbt(bytes(data))
             return
         super().prepare_save_context(context)
 

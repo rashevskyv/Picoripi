@@ -231,6 +231,13 @@ class BaseGameRules:
         parse returns the right language.
         Default: nothing to do."""
 
+    def after_project_saved(self, project_dir: str) -> None:
+        """Called on the save worker after a project save wrote its files, with the project folder.
+
+        For a game whose projects share texts (a family): bring the other projects up to date with the edit.
+        An error is logged and does not fail the save. Default: nothing to do.
+        """
+
     def prepare_save_context(self, context: Any) -> None:
         """Called before ``save_data_to_json_obj`` for each file of a project.
 

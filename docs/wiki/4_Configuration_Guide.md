@@ -139,9 +139,9 @@ One checkbox for each problem type the plugin checks. Each box shows the problem
 | Control | What it does | Default | Restart |
 |---|---|---|---|
 | Target Language | Language the AI writes. Free text. | Ukrainian | No |
-| Active Provider | **Disabled**, **OpenAI Compatible**, **Ollama Chat**, **Gemini** or **Perplexity**. | Disabled | No |
+| Active Provider | **Disabled**, **OpenAI Compatible**, **Anthropic**, **Ollama Chat**, **Gemini** or **Perplexity**. | Disabled | No |
 | Test Provider | Sends one small request. Shows the result. | Not applicable | No |
-| Preset and **Save Preset** / **Delete Preset** | Stores the provider and its settings under a name. **Default** cannot be overwritten or deleted. | Default | No |
+| Preset and **New Preset** / **Save Preset** / **Delete Preset** | Stores the provider and its settings under a name. **Default** cannot be overwritten or deleted. | Default | No |
 | Parallel Requests | Requests sent at once during batch translation. Range 1 to 16. | 6 | No |
 | Offer sentences translated in other games of the series | Offers matching sentences from other games of the series. | Off | No |
 | Safe matches start ticked | Ticks the safe matches in that offer list. | On | No |
@@ -152,6 +152,7 @@ Each provider has its own fields:
 | Provider | Fields and defaults |
 |---|---|
 | OpenAI Compatible | API Key, API Key Env Var (`OPENAI_API_KEY`), Endpoint, Model (`gpt-4o-mini`), Temperature 0.0, Max Output Tokens 0 (provider default), Request Timeout 60 s |
+| Anthropic | API Key, API Key Env Var (empty), Endpoint (`https://api.anthropic.com/v1`), Model (`claude-sonnet-5-5`), Max Output Tokens 0 (16000), Request Timeout 300 s |
 | Ollama Chat | Base URL (`http://localhost:11434`), Model (`llama3`), Temperature 0.0, Request Timeout 120 s, Keep Alive (empty) |
 | Gemini | Base URL (empty = Google API), API Key (optional for a local proxy), Model (`gemini-3.7-flash`), Temperature 0.0, Request Timeout 120 s |
 | Perplexity | API Key, Base URL, Model, Temperature, Max Output Tokens, Request Timeout. The fields show their hints; no default value is set in the code |

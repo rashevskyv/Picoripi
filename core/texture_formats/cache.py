@@ -99,7 +99,8 @@ def read_pairs(sources: Iterable[TextureSource], cache_dir: str,
         yield source, read_pair(source, cache_dir)
     # A worker is a fresh process: the containers plugins registered here (main.dol...) are registered there too.
     with ProcessPoolExecutor(max_workers=max(1, min(8, (os.cpu_count() or 2) - 1)),
-                             initializer=ContainerManager.register_all, initargs=(ContainerManager.registered(),)) as pool:
+                             initializer=ContainerManager.register_names,
+                             initargs=(ContainerManager.registered_names(),)) as pool:
         futures = {pool.submit(read_pair, s, cache_dir): s for s in uncached}
         try:
             for future in as_completed(futures):

@@ -204,7 +204,7 @@ def test_provider_ids_stay_english_in_a_translated_interface(fake_main_window, q
     qtbot.addWidget(dialog)
     combo = dialog.translation_provider_combo
 
-    assert [combo.itemData(i) for i in range(combo.count())] == ["disabled", "openai", "ollama_chat", "gemini", "perplexity"]
+    assert [combo.itemData(i) for i in range(combo.count())] == ["disabled", "openai", "anthropic", "ollama_chat", "gemini", "perplexity"]
 
 
 def test_image_ai_agent_preset_fills_the_command(fake_main_window, qtbot):

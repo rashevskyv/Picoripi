@@ -32,6 +32,15 @@ from .config import (BUILD_TARGET, HOOKSHOT_TARGET, PLUGIN_PREFIX, REFERENCE_LAN
                      UNPACKED_PREFIXES)
 
 PLUGIN_DATA_DIR = SETTINGS_DIR / "plugins" / "zelda_oot_switch2"
+LONGSHOT_LIST = PLUGIN_DATA_DIR / "longshot.txt"   # Longshot launcher data folders (with builds.json), one a line
+
+
+def longshot_data_dirs() -> List[str]:
+    """The Longshot launcher data folders the package build updates (``build.update_longshot``)."""
+    try:
+        return [line.strip() for line in LONGSHOT_LIST.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        return []
 
 
 class GameRules(TotkRules):
@@ -113,7 +122,8 @@ class GameRules(TotkRules):
             return super().build_target(target_id, source_dir, translation_dir, output_dir, progress, is_cancelled)
         # core.project_library.build keeps the last result in build/<target id>, beside this new output folder
         previous = str(Path(output_dir).resolve().parent / BUILD_TARGET)
-        return build.build_nup(source_dir, translation_dir, output_dir, progress, is_cancelled, previous)
+        return build.build_nup(source_dir, translation_dir, output_dir, progress, is_cancelled, previous,
+                               longshot_dirs=longshot_data_dirs())
 
     # -- glossary ----------------------------------------------------------------
 

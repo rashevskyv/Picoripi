@@ -307,6 +307,7 @@ class DetailsMixin:
         self._initial_ai_notes = self._ai_notes_edit.toPlainText().strip()
         self._user_notes_edited = False
         self._profiled_checkbox.setChecked(entry.profiled)
+        self.set_game_status(getattr(self, "_game_status", {}))
         self._populate_variants(entry)
 
         is_provisional_char = self._is_provisional_character(entry)
@@ -397,6 +398,7 @@ class DetailsMixin:
         self._notes_edit.clear()
         self._ai_notes_edit.clear()
         self._profiled_checkbox.setChecked(False)
+        self._game_pills.hide()
         self._populate_variants(None)
         if hasattr(self, '_speaker_identity_pane'):
             self._speaker_identity_pane.setVisible(False)

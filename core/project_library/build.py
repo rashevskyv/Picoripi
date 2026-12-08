@@ -270,6 +270,35 @@ def export_build(build_path: str | os.PathLike, destination: str | os.PathLike, 
     return str(target if source.is_dir() else target / source.name)
 
 
+def registered_platform(settings_dir: str | os.PathLike, project_file: str | os.PathLike) -> str:
+    """The platform id the Project Manager records for a project (``GameCube`` -> ``gc``), or "" when none is set.
+
+    One project can be registered twice under two drive aliases (``Y:\\X`` and ``E:\\Emulators\\X``); an entry
+    that is the same file and names a platform wins over one that names none."""
+    from core.project_library import registry
+    key = registry.project_key(project_file)
+    for entry in registry.read(settings_dir, set_aside=False).get("projects", []):
+        path = str(entry.get("path", ""))
+        platform = plugin_facts.path_platform(str(entry.get("platform") or ""), plugin_facts.KNOWN_PLATFORMS)
+        if platform and (registry.project_key(path) == key or _same_file(path, project_file)):
+            return platform
+    return ""
+
+
+def _same_file(first: str | os.PathLike, second: str | os.PathLike) -> bool:
+    """True when both paths name one existing file (drive aliases, links); False when either is missing."""
+    try:
+        return os.path.basename(first).lower() == os.path.basename(second).lower() and os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
+def target_fits(target_platforms: List[str], project_platform: str) -> bool:
+    """True when a target builds for the project: it names no platform, the project has none, or it names it."""
+    names = [name for name in target_platforms if name]
+    return not names or not project_platform or project_platform in names
+
+
 def emulator_platform(target_platforms: List[str], project_platform: str) -> str:
     """The platform a build's result runs on: the target's only platform, else the project's platform, else "".
 

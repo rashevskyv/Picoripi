@@ -9,6 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QTextCursor, QTextCharFormat, QColor
 
 from utils.logging_utils import log_debug, log_error
+from utils.search_text import query_has_tag, raw_tag_query
 from utils.utils import prepare_text_for_tagless_search, is_fuzzy_match, find_smart_matches
 from dialogs.search.search_worker import SearchWorker
 from dialogs.search.search_utils import prepare_text_for_tagless_search_with_mapping
@@ -42,7 +43,7 @@ class SearchMixin:
 
             params = {
                 'text': self.current_text,
-                'query': self.query,
+                'query': self._query_for_worker(),
                 'ignore_tags': self.ignore_tags,
                 'is_fuzzy': self.is_fuzzy,
                 'case_sensitive': self.case_sensitive,
@@ -130,11 +131,17 @@ class SearchMixin:
         self.show_progress_ui(False)
         self.set_controls_enabled(True)
 
+    def _query_for_worker(self) -> str:
+        """The query the search matches: with tags kept, an alias is turned into the stored game tag."""
+        if self.ignore_tags:
+            return self.query
+        return raw_tag_query(self.query, getattr(self._find_main_window(), 'default_tag_mappings', None))
+
     def find_matches(self):
         """Find all occurrences of the query and populate items_to_review."""
         self.items_to_review.clear()
 
-        effective_query = self.query
+        effective_query = self._query_for_worker()
         if self.ignore_tags:
             effective_query = prepare_text_for_tagless_search(self.query)
 
@@ -235,7 +242,7 @@ class SearchMixin:
         if self.current_item_index >= len(self.items_to_review):
             self.status_label.setText("Enter a query to search." if not self.query else "No matches found.")
             self.matches_list.clear()
-            for btn in [self.skip_button, self.replace_button, self.replace_all_button, self.prev_button, self.next_button]:
+            for btn in [self.skip_button, self.replace_button, self.replace_all_button, self.wizard_button, self.prev_button, self.next_button]:
                 btn.setEnabled(False)
             return
 
@@ -299,7 +306,8 @@ class SearchMixin:
         self.case_sensitive = self.case_sensitive_checkbox.isChecked()
         self.is_fuzzy = self.fuzzy_checkbox.isChecked()
         self.search_in_original = self.original_checkbox.isChecked()
-        self.ignore_tags = self.no_tags_checkbox.isChecked()
+        self.ignore_tags = self.no_tags_checkbox.isChecked() and not query_has_tag(self.query)
+        self.no_tags_checkbox.setChecked(self.ignore_tags)
 
         parent = self.parentWidget()
         is_test = app_mode.headless or parent is None or bool(getattr(parent, '_is_test_mode', False))
@@ -311,7 +319,7 @@ class SearchMixin:
             self.find_matches()
             self.pre_highlight_all_matches()
             self.current_item_index = 0
-            for btn in [self.skip_button, self.replace_button, self.replace_all_button, self.prev_button, self.next_button]:
+            for btn in [self.skip_button, self.replace_button, self.replace_all_button, self.wizard_button, self.prev_button, self.next_button]:
                 btn.setEnabled(True)
             self.show_current_item()
             return
@@ -322,7 +330,7 @@ class SearchMixin:
         params = {
             'data': main_window.data_store.data if main_window else [],
             'data_processor': main_window.data_processor if main_window else None,
-            'query': self.query,
+            'query': self._query_for_worker(),
             'case_sensitive': self.case_sensitive,
             'search_in_original': self.search_in_original,
             'ignore_tags': self.ignore_tags,

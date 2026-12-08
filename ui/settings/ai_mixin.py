@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 from core.i18n import tr
 from core.texture_formats import image_ai
+from core.translation.providers import ANTHROPIC_MODELS
 from ui import image_ai_widgets
 
 class SettingsAiMixin:
@@ -30,6 +31,11 @@ class SettingsAiMixin:
         self.translation_preset_combo = QComboBox(self)
         preset_layout.addWidget(self.translation_preset_combo)
 
+        self.new_preset_btn = QPushButton(tr('New Preset'), self)
+        self.new_preset_btn.setToolTip(
+            tr('<b>New preset</b><br>Click — name a new preset with default settings, then choose its provider, key and model.')
+        )
+        preset_layout.addWidget(self.new_preset_btn)
         self.save_preset_btn = QPushButton(tr('Save Preset'), self)
         self.save_preset_btn.setToolTip(
             tr('<b>Save preset</b><br>Click — store the current provider, model and parameters under the preset name. Saving with an existing name overwrites it.')
@@ -51,6 +57,7 @@ class SettingsAiMixin:
         self.translation_provider_combo = QComboBox(self)
         self.translation_provider_combo.addItem(tr('Disabled'), 'disabled')
         self.translation_provider_combo.addItem(tr('OpenAI Compatible'), 'openai')
+        self.translation_provider_combo.addItem(tr('Anthropic'), 'anthropic')
         self.translation_provider_combo.addItem(tr('Ollama Chat'), 'ollama_chat')
         self.translation_provider_combo.addItem(tr('Gemini'), 'gemini')
         self.translation_provider_combo.addItem(tr('Perplexity'), 'perplexity')
@@ -162,6 +169,27 @@ class SettingsAiMixin:
         self.perplexity_timeout_spin.setRange(1, 600); self.perplexity_timeout_spin.setSuffix(" s"); self.perplexity_timeout_spin.setValue(60)
         perplexity_layout.addRow(tr('Request Timeout:'), self.perplexity_timeout_spin)
         self.ai_provider_pages.addWidget(perplexity_group)
+
+        anthropic_group = QGroupBox(tr('Anthropic API'), self.ai_translation_tab)
+        anthropic_layout = QFormLayout(anthropic_group)
+        self.anthropic_api_key_edit = QLineEdit(self)
+        self.anthropic_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        anthropic_layout.addRow(tr('API Key:'), self.anthropic_api_key_edit)
+        self.anthropic_api_key_env_edit = QLineEdit(self)
+        anthropic_layout.addRow(tr('API Key Env Var:'), self.anthropic_api_key_env_edit)
+        self.anthropic_endpoint_edit = QLineEdit(self)
+        anthropic_layout.addRow(tr('Endpoint:'), self.anthropic_endpoint_edit)
+        self.anthropic_model_combo = QComboBox(self)
+        self.anthropic_model_combo.setEditable(True)
+        self.anthropic_model_combo.addItems(ANTHROPIC_MODELS)
+        anthropic_layout.addRow(tr('Model:'), self.anthropic_model_combo)
+        self.anthropic_max_tokens_spin = QSpinBox(self)
+        self.anthropic_max_tokens_spin.setRange(0, 200000); self.anthropic_max_tokens_spin.setSingleStep(100); self.anthropic_max_tokens_spin.setSpecialValueText("Provider default")
+        anthropic_layout.addRow(tr('Max Output Tokens:'), self.anthropic_max_tokens_spin)
+        self.anthropic_timeout_spin = QSpinBox(self)
+        self.anthropic_timeout_spin.setRange(1, 600); self.anthropic_timeout_spin.setSuffix(" s")
+        anthropic_layout.addRow(tr('Request Timeout:'), self.anthropic_timeout_spin)
+        self.ai_provider_pages.addWidget(anthropic_group)
 
         self.translation_provider_combo.currentIndexChanged.connect(self.on_provider_changed)
         self.openai_api_key_edit.textChanged.connect(self._refresh_glossary_api_key_from_translation)
@@ -317,20 +345,20 @@ class SettingsAiMixin:
         self.image_ai_model_edit.setPlaceholderText(image_ai.DEFAULTS["model"])
         layout.addRow(tr('Model:'), self.image_ai_model_edit)
         self.image_ai_endpoint_edit = QLineEdit(self)
-        self.image_ai_endpoint_edit.setPlaceholderText('https://api.openai.com/v1')
+        self.image_ai_endpoint_edit.setPlaceholderText(tr('https://api.openai.com/v1'))
         layout.addRow(tr('Endpoint:'), self.image_ai_endpoint_edit)
         self.image_ai_use_translation_key_checkbox = QCheckBox(tr('Use API key from AI Translation'), self)
         layout.addRow(tr(''), self.image_ai_use_translation_key_checkbox)
         self.image_ai_key_env_edit = QLineEdit(self)
-        self.image_ai_key_env_edit.setPlaceholderText('OPENAI_API_KEY')
+        self.image_ai_key_env_edit.setPlaceholderText(tr('OPENAI_API_KEY'))
         self.image_ai_key_env_edit.setToolTip(
             tr('The environment variable that holds the key. It is used when the AI Translation key is off or empty; the key itself is not saved in the settings.'))
         layout.addRow(tr('API Key Env Var:'), self.image_ai_key_env_edit)
         self.image_ai_prompt_edit = QPlainTextEdit(self)
         layout.addRow(tr('Default prompt:'), self.image_ai_prompt_edit)
         self.image_ai_size_rule_combo = QComboBox(self)
-        self.image_ai_size_rule_combo.addItem(tr('Fit: keep the shape, pad with transparency'), 'fit')
-        self.image_ai_size_rule_combo.addItem(tr('Stretch over the whole canvas'), 'stretch')
+        self.image_ai_size_rule_combo.addItem(tr('Fit: keep the shape, pad with transparency'), tr('fit'))
+        self.image_ai_size_rule_combo.addItem(tr('Stretch over the whole canvas'), tr('stretch'))
         self.image_ai_size_rule_combo.setToolTip(
             tr('Image models answer on a few fixed canvases. The texture is put on the closest one, and the answer is scaled back to the texture size.'))
         layout.addRow(tr('Output size rule:'), self.image_ai_size_rule_combo)

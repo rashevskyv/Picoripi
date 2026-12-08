@@ -78,6 +78,15 @@ def build_default_translation_config() -> dict:
                 "extra_headers": {},
             },
 
+            "anthropic": {
+                "api_key": "",
+                "api_key_env": "",
+                "base_url": "https://api.anthropic.com/v1",
+                "model": "claude-sonnet-5-5",
+                "max_output_tokens": 0,
+                "timeout": 300,
+            },
+
             "ollama_chat": {
                 "base_url": "http://localhost:11434",
                 "model": "llama3",

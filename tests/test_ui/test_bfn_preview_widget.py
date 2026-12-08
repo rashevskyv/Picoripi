@@ -386,7 +386,9 @@ def test_bfn_preview_widget_with_active_editor_adapter(qapp):
     assert active_font.map1 == editor_dummy.metadata["MAP1"]
     assert active_font.wid1 == editor_dummy.metadata["WID1"]
     assert active_font.get_sheets_qimages() == editor_dummy.sheet_images
-    
+    glyphs, width, _height = active_font.layout_text("ab")
+    assert len(glyphs) == 2 and width > 0
+
     # Verify that paintEvent renders successfully with adapter
     widget.text_rect = QRect(10, 10, 200, 100)
     widget.update_preview_text("Test text")

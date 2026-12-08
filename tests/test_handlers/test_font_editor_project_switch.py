@@ -1,4 +1,4 @@
-"""The Font Editor window is closed when the project it was opened for is replaced or closed (handlers/project_action)."""
+"""The Font Editor and Glossary windows are closed when the project they were opened for is replaced or closed (handlers/project_action)."""
 from types import SimpleNamespace
 
 from handlers.project_action.session_mixin import SessionMixin
@@ -47,3 +47,19 @@ def test_no_editor_is_fine():
     handler = _Handler(None)
     handler._close_font_editor_of_old_project()
     assert handler.mw._bfn_editor_window is None
+
+
+def test_the_glossary_window_is_closed_with_the_old_project():
+    dialog = _Editor()
+    handler = _Handler(None)
+    handler.mw.translation_handler = SimpleNamespace(glossary_handler=SimpleNamespace(dialog=dialog))
+    handler._close_font_editor_of_old_project()
+    assert dialog.close_calls == 1
+
+
+def test_a_deleted_glossary_window_is_forgotten():
+    glossary = SimpleNamespace(dialog=_Editor(gone=True))
+    handler = _Handler(None)
+    handler.mw.translation_handler = SimpleNamespace(glossary_handler=glossary)
+    handler._close_font_editor_of_old_project()
+    assert glossary.dialog is None

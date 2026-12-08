@@ -14,8 +14,10 @@ from plugins.common import gc_banner as banner
 from plugins.zelda_bmg.bmg_tool import BMGFile
 from plugins.zelda_tww.dol import DolResources
 from plugins.zelda_tww.rules import GameRules
+from plugins.zelda_ww.messages import ATTRIBUTE_SIZE
 
 from .test_zelda_tww_rules import _info, _ww_bmg
+from .test_zelda_ww.test_wwhd import msbt
 
 
 @pytest.fixture
@@ -94,6 +96,17 @@ def test_banner_texts_round_trip_through_the_save_hooks(rules):
         rules.save_data_to_json_obj(blocks, names)
     rules.prepare_save_context(formats.SaveContext(relative_path="files/res/Msg/bmgres.arc/zel_00.bmg"))
     assert rules._banner is None
+
+
+def test_an_msbt_is_saved_into_its_own_file_not_the_last_one_loaded(rules):
+    first = msbt([("a", "Read".encode("utf-16-be") + b"\0\0", bytes(ATTRIBUTE_SIZE))])
+    other = msbt([("b", "Other".encode("utf-16-be") + b"\0\0", bytes(ATTRIBUTE_SIZE))])
+    rules.load_data_from_json_obj(first)
+    rules.load_data_from_json_obj(other)
+    # A broken translation copy (a BMG written there) is skipped for the source.
+    rules.prepare_save_context(formats.SaveContext(relative_path="HD only/a.msbt",
+                                                   existing_versions=lambda: iter([b"MESGbmg1", first])))
+    assert rules.save_data_to_json_obj([["Read"]], {}) == first
 
 
 class _Pack(BaseArchiveContainer):

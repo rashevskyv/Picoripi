@@ -185,19 +185,29 @@ class ActionJob(WorkerThread):
     done = pyqtSignal(str)
     cancelled = pyqtSignal()
     failed = pyqtSignal(str)
+    skipped = pyqtSignal(str)   # the project's platform, when the target builds for other platforms only
 
-    def __init__(self, project_file: str, target_id: str, load_rules: LoadRules, export_to: str = ""):
+    def __init__(self, project_file: str, target_id: str, load_rules: LoadRules, export_to: str = "",
+                 settings_dir: str = ""):
+        """With ``settings_dir`` the job skips a target that does not build for the project's registered platform."""
         super().__init__()
         self._project_file = project_file
         self._target = target_id
         self._load_rules = load_rules
         self._export_to = export_to
+        self._settings_dir = settings_dir
 
     def run(self) -> None:
         try:
             plugin, source, translation = _project_paths(self._project_file)
             project_dir = str(Path(self._project_file).parent)
             rules = self._load_rules(plugin)
+            if self._settings_dir:
+                platform = build.registered_platform(self._settings_dir, self._project_file)
+                target = next((t for t in plugin_facts.targets_of(rules) if t["id"] == self._target), None)
+                if target is not None and not build.target_fits(target["platforms"], platform):
+                    self.skipped.emit(plugin_facts.platform_label(platform))
+                    return
             result = build.run_build(rules, self._target, project_dir, source, translation, self._report,
                                      self.isInterruptionRequested)
             if self._export_to:

@@ -154,20 +154,10 @@ class SettingsLoadSaveMixin:
         self.translation_presets = getattr(self.mw, 'translation_presets', {}).copy()
         current_preset = getattr(self.mw, 'current_translation_preset', 'default')
 
-        self.translation_preset_combo.blockSignals(True)
-        self.translation_preset_combo.clear()
-        self.translation_preset_combo.addItem(tr('Default'), tr('default'))
-        for p_name in sorted(self.translation_presets.keys()):
-            self.translation_preset_combo.addItem(p_name, p_name)
-
-        idx = self.translation_preset_combo.findData(current_preset)
-        if idx != -1:
-            self.translation_preset_combo.setCurrentIndex(idx)
-        else:
-            self.translation_preset_combo.setCurrentIndex(0)
-        self.translation_preset_combo.blockSignals(False)
+        self._fill_preset_combo(current_preset)
 
         self.translation_preset_combo.currentIndexChanged.connect(self.on_preset_changed)
+        self.new_preset_btn.clicked.connect(self.on_new_preset_clicked)
         self.save_preset_btn.clicked.connect(self.on_save_preset_clicked)
         self.delete_preset_btn.clicked.connect(self.on_delete_preset_clicked)
 
@@ -281,6 +271,7 @@ class SettingsLoadSaveMixin:
         autofix_settings = {pid: cb.isChecked() for pid, cb in self.autofix_checkboxes.items()}
         detection_settings = {pid: cb.isChecked() for pid, cb in self.detection_checkboxes.items()}
 
+        self._store_new_preset()
         translation_config_to_save = self._get_translation_config_from_ui()
         self.translation_config_snapshot = translation_config_to_save
 

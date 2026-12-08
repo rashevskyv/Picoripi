@@ -173,6 +173,7 @@ class SessionMixin:
 
         Its own close asks about unsaved glyph edits; when the user cancels there, the window stays open as it was.
         """
+        self._close_glossary_of_old_project()
         editor = getattr(self.mw, '_bfn_editor_window', None)
         if editor is None:
             return
@@ -182,6 +183,17 @@ class SessionMixin:
             closed = True
         if closed:
             self.mw._bfn_editor_window = None
+
+    def _close_glossary_of_old_project(self) -> None:
+        """The Glossary window shows the terms and lines of the old project, so a project switch closes it."""
+        glossary = getattr(getattr(self.mw, "translation_handler", None), "glossary_handler", None)
+        dialog = getattr(glossary, "dialog", None)
+        if dialog is None:
+            return
+        try:
+            dialog.close()
+        except RuntimeError:       # the Qt object is already gone
+            glossary.dialog = None
 
     def _block_updater(self):
         """The block tree's updater, or None (tests give the handler a stand-in UI updater)."""

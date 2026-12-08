@@ -165,6 +165,12 @@ class SaveMixin:
 
                 formats.restore_state(self.mw.current_game_rules, plugin_state)
 
+                if success_all and files_saved_in_this_transaction:
+                    try:
+                        self.mw.current_game_rules.after_project_saved(str(self.mw.project_manager.project_dir))
+                    except Exception as sync_err:
+                        log_error(f"after_project_saved failed: {sync_err}", exc_info=True, category="file_ops")
+
                 return success_all and len(errors) == 0, warnings, errors
 
             else:

@@ -149,7 +149,9 @@ def plan_for_sources(sources: Sequence[str], rules: GameRules) -> Tuple[FamilyPl
     plan = FamilyPlan(
         members=tuple(members),
         read=lambda key: [(unit.uid, unit.text) for unit in units[key]],
-        # Wii keeps the GameCube font archive byte for byte. rubyres.arc is not listed: each Wii copy differs.
+        # The Wii text font fontres.arc is the GameCube one byte for byte (the originals are identical), so the Wii
+        # takes the Ukrainian GameCube copy. rubyres.arc (the menu title font) is not listed: the Wii original
+        # differs, so the Wii keeps its own Ukrainian copy in the Wii member's Fontus folder.
         shared_files={"Fontus/fontres.arc": ("wii",)},
     )
     return plan, units
