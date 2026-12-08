@@ -28,7 +28,6 @@ from core.collab.repo.rows import _DEVICE_NAMES, Cancelled, RepoError, never
 from core.glossary import series
 from core.i18n import tr
 from core.project_manager import ProjectManager
-from handlers.translation.glossary_prompt_manager import GlossaryPromptManager
 from utils.atomic_io import atomic_write_json
 from utils.constants import plugins_root
 
@@ -203,7 +202,7 @@ def _tree(prefix: str, root: Any, project_dir: Path) -> List[Tuple[str, Path]]:
 
 def _glossaries(project: Any, project_dir: Path) -> List[Tuple[str, Path]]:
     """The project glossary the app would pick, and the series glossaries the project uses, nearest first."""
-    newest = GlossaryPromptManager._newest_glossary_in(project_dir)
+    newest = series.newest_glossary_in(project_dir)
     out = _file(f"glossary/{newest.name}", newest) if newest else []
     for i, path in enumerate(p for p in series.series_chain(project, project_dir) if p.suffix.lower() == ".json"):
         out += _file(f"glossary/series/{i}.json", path)

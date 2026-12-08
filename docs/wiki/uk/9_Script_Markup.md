@@ -2,7 +2,7 @@
 status: current
 updated: 2026-09-02
 owns: core/script_markup, ui/script_markup
-tokens: 2.5k
+tokens: 2.6k
 ---
 # Script Markup Studio
 

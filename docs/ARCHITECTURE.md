@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-02
 owns: layering, data flow
-tokens: 2.2k
+tokens: 2.3k
 purpose: Layers, data flow, facades, and where to change what
 ---
 # Architecture
@@ -53,6 +53,8 @@ flowchart LR
 | `core/script_markup/` | walkthrough script model, Qt-free | `core/script_markup/__init__.py` | `tests/test_core/` | wiki 9 |
 | `core/mempalace/` | story context database and workers | `core/mempalace_client.py` | `tests/test_core/` | `docs/MEMPALACE_CONTEXT_MANIFESTO.md` |
 | `core/containers/` | game archives (RARC, U8, Yaz0) | `core/containers/container_manager.py` | `tests/test_core/` | wiki 3 |
+| `core/collab/repo/` | shared translation through a repo folder: rows, files, merge, access package; Qt-free | `core/collab/repo/rows.py` | `tests/test_core/test_collab_repo/` | wiki 14 |
+| `components/collab_repo/` | Tools → Shared Translation: share, join, get, send, review window | `components/collab_repo/menu.py` | `tests/test_components/` | wiki 14 |
 | `core/settings/` | global, plugin and session settings | `core/settings_manager.py` | `tests/test_core/test_settings/` | wiki 4 |
 | `utils/data_location.py`, `core/data_location_choice.py`, `dialogs/data_location_dialog.py` | where user data lives: explicit choice, first-start chooser, copy of an old folder | `utils/constants.py` (`SETTINGS_DIR`) | `tests/test_utils/test_data_location.py`, `tests/test_core/test_data_location_choice.py`, `tests/test_dialogs/test_data_location_dialog.py` | wiki 4, D19 |
 | `ui/updaters/` | block tree, preview, text views, status | `ui/ui_updater.py` | `tests/test_ui/test_updaters/` | wiki 6 |

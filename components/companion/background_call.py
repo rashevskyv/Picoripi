@@ -35,6 +35,7 @@ def run_companion_call(
     on_result: Callable[[Any], None],
     label: Optional[str] = None,
     title: Optional[str] = None,
+    keep_result: Optional[Callable[[], bool]] = None,
 ) -> CompanionCallWorker:
     """Start ``call`` in the background; ``on_result(result)`` runs on the GUI thread unless the user cancelled.
 
@@ -56,8 +57,8 @@ def run_companion_call(
         on_result(result)
 
     def cancel():
-        if settled:
-            return
+        if settled or (keep_result is not None and keep_result()):
+            return                        # past the point of no return: the result is still reported
         settled.append(True)
         safe_shutdown_thread(worker, worker, timeout_ms=300)
 

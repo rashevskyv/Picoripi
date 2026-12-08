@@ -168,15 +168,20 @@ class SessionMixin:
             worker.start()
 
 
+    def _close_windows_of_old_project(self) -> None:
+        """A project close or switch: close every window that shows the old project (font editor, glossary,
+        shared-translation review)."""
+        self._close_font_editor_of_old_project()
+        from components.collab_repo.review_window import close_for
+        close_for(self.mw)
+
     def _close_font_editor_of_old_project(self) -> None:
         """A project is replaced or closed: the Font Editor window holds the fonts of the old one, so close it.
 
         Its own close asks about unsaved glyph edits; when the user cancels there, the window stays open as it was.
         """
         self._close_glossary_of_old_project()
-        from components.collab_repo.review_window import close_for
-        close_for(self.mw)                         # the To Review window shows the old project's proposals
-        editor =getattr(self.mw, '_bfn_editor_window', None)
+        editor = getattr(self.mw, '_bfn_editor_window', None)
         if editor is None:
             return
         try:

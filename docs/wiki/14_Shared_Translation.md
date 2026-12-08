@@ -1,0 +1,169 @@
+---
+status: current
+updated: 2026-12-08
+owns: core/collab/repo/, components/collab_repo/
+tokens: 2.3k
+purpose: Shared translation through a repository folder: share, join, get, send, review, publish
+---
+# Shared Translation
+
+**Language:** English · [Українська](uk/14_Shared_Translation.md)
+
+## What it is
+
+Shared translation lets several people translate one project without a live host. It is a different mechanism from
+the [rooms](13_Working_Together.md): rooms need one running Picoripi that the others connect to, and every edit
+travels at once. Here everyone works alone and swaps changes by hand.
+
+- The owner shares the project. Picoripi writes a **repo folder** and an **access package**.
+- A member joins with the package and the repo folder, translates, and sends the changes.
+- The owner reviews the changes, accepts or rejects each one, and publishes.
+- Everyone gets the published texts with **Get Changes**.
+
+Today the repo folder is a plain folder that both sides can reach (a shared disk, a cloud drive, a zip you send).
+It has the same layout as the future public GitHub repository, so a GitHub transport can come later without
+changing the files. Only the owner writes the shared texts. A member writes only their own file in `inbox`.
+
+```mermaid
+flowchart LR
+    O[Owner: Share Project] --> R[(Repo folder)]
+    O --> P[Access package, private]
+    P --> M[Member: Join a Translation]
+    M -->|Send My Changes| R
+    R -->|To Review, Publish| O
+    R -->|Get Changes| M
+```
+
+All commands are in **Tools → Shared Translation**. **Get Changes**, **Send My Changes** and **To Review…** are grey
+until the open project is shared or joined.
+
+## Owner: share a project
+
+Open the project and choose **Tools → Shared Translation → Share Project…**.
+
+| Field | Meaning |
+|---|---|
+| Your login | Your name in the member list. Letters A-Z, digits, `-` and `_`, 1 to 39 characters. It starts as your room name. |
+| Repo folder | The folder that stands in for the repository. Empty, or one you shared before. |
+| Translation repository, Patch repository 1, Patch repository 2 | Addresses of the future repositories. Free text; stored in `collab.json`. |
+| Members | One row per person: **Login** and **Role**. The first row is you, the owner. **Add member**, **Remove member**. |
+| Extra folders with fonts and text textures | **Add folder…**. For fonts and textures that live outside the project's source folder. |
+
+Press **Create Package…** and choose a `.zip` name. Picoripi saves the project, writes the repo folder, then the
+package. A new repo folder gets revision 1. A repo folder you shared before is published again only when you changed the
+members or the addresses. A repo folder that belongs to another owner or another project is refused.
+
+**The package is private. Never publish it.** Give it only to your members. It holds the original text, because the
+member needs it to translate.
+
+| In the package | Not in the package |
+|---|---|
+| The source files and the current translation files | The project file (`.uiproj`) and `project_settings.json` |
+| The fonts and text textures the project points to, and your extra folders | AI keys, providers and external tools |
+| The project glossary and the series glossaries it uses | Absolute paths, bookmarks, history, window state |
+| A short list of display and check settings: tags, width limits, default font, block names | The tag aliases of the plugin (they would change the member's other projects) |
+| The current shared texts, so the member starts equal to you | |
+
+The repo folder never holds original text. A row you have not translated is stored as empty (`null`), not as the
+original.
+
+## Owner: review and publish
+
+Choose **Tools → Shared Translation → To Review…**. The window reads every member's `inbox` file. It has three tabs.
+
+**Changes.** One row per proposal.
+
+| Column | Meaning |
+|---|---|
+| Row | Block and row number |
+| Member | Who sent it. "conflict" if your text changed since the member started. "approved by" if a moderator pre-approved it. |
+| Was | The shared text the member started from |
+| Yours now | Your text in the project |
+| Proposal | The member's text |
+| Problems | Checks of the proposal by the game plugin: tags, width, window layout |
+
+- **Conflicts only** shows just the rows where your text and the member's start text differ.
+- Double-click a row: the main editor jumps to it. Select a row to read the whole strings below the table.
+- **Accept** puts the proposal into your project (one undo step).
+- **Reject…** asks for a reason. The member sees it at the next **Get Changes**.
+- **Edit…** lets you change the text, then accepts it. The member sees "Accepted with an edit."
+- A proposal that equals your text, or that you rejected before, is not listed. The status line counts both.
+
+**Members.** Edit logins and roles. This tab is the owner's.
+
+**Skipped.** Files and rows that were not read, each with a reason: not a member, a role that may not send, a wrong file,
+a row that is not in this project, an original text that differs. Skipped data is never applied.
+
+Accept and Reject change nothing in the repo folder. **Publish** writes the current project texts, the member list and
+your rejections to the repo folder as a new revision, after a question. **Nothing is written to the repo folder until
+you press Publish.** Publish saves the project first.
+
+## Member: join, get and send
+
+1. **Tools → Shared Translation → Join a Translation…** Fill in **Your login** (as the owner wrote it in the member
+   list), **Package file**, **Repo folder** and **New project folder** (new or empty), then press **Join**. The project
+   opens like any other.
+2. Translate as usual.
+3. **Send My Changes** writes your changes to your file in the repo folder. It sends every row that differs from the
+   shared text you last got, except texts the owner already rejected. The next Send replaces the file. Observers cannot
+   send.
+4. **Get Changes** reads the published texts. Picoripi saves the project first. Rows you did not change take the shared
+   text. A row that you and the owner changed differently opens the **Shared Translation Conflicts** window: choose
+   **Keep my text:** or **Take the shared text:** for each row. Cancel changes nothing. A row that changed while the
+   window was open is skipped, and the message says so.
+
+The message after Get counts the rows taken, the conflicts kept and replaced, and rows skipped because they are not in
+your project. It also says how many of your changes the owner **accepted** (the shared text now equals yours) and
+how many were **rejected**, and it lists each rejected row with the owner's reason. A rejected text stays in your
+project; change it and Send again.
+
+Get is refused when the game text of your project differs from the shared one (a different dump, a renamed block).
+Ask the owner for a new package.
+
+## Roles
+
+| Action | Owner | Moderator | Translator | Observer |
+|---|---|---|---|---|
+| Translate, Send My Changes | yes | yes | yes | no |
+| Get Changes | yes | yes | yes | yes |
+| Open To Review… | yes | yes (read and approve) | no | no |
+| Approve a member's proposal | not needed (you decide) | yes | no | no |
+| Accept, Reject…, Edit…, Publish, Members tab | yes | no | no | no |
+| Share Project… | yes | no | no | no |
+
+A moderator's **Approve** is a pre-approval: it travels with the moderator's next **Send My Changes** and shows as
+"approved by" in the owner's list. The owner still decides.
+
+## Try it on one computer
+
+Use two data folders, so the owner and the member do not share settings. In PowerShell:
+
+```powershell
+# window 1: the owner
+$env:PICORIPI_HOME = "D:\picoripi-owner-data"
+python main.py
+
+# window 2: the member
+$env:PICORIPI_HOME = "D:\picoripi-member-data"
+python main.py
+```
+
+Share from the owner, put the package and the repo folder where both can read them, and join from the member with a
+new project folder. Use the same member login in both places.
+
+## Limits
+
+- The repo folder has to be reachable by hand. There is no GitHub sign-in, no web page and no automatic sync yet.
+- Comments, votes and glossary proposals are not part of shared translation yet. Rooms still have comments.
+- Two people on an N64 project need ROM files with the same name; otherwise Get is refused.
+- If you rename a block, Get is refused until you restore the name.
+- Fonts and text textures outside the project's source folder travel only in an extra folder you add in Share.
+- The glossary is copied into the member's project when the package is made. Later glossary changes do not follow.
+- The list of rejections only grows. A moderator's approvals are sent again with every Send.
+- The toolbar shows no counters of new or own changes.
+- A member's own ROM build for co-authors is a later stage.
+
+<!-- wiki-nav -->
+---
+
+**Previous:** [Working Together and Progress](13_Working_Together.md) · [Back to the wiki index](README.md) · **Next:** [Picoripi Companion (Mobile PWA & Sync)](12_Picoripi_Companion.md)

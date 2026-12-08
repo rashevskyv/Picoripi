@@ -9,18 +9,20 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from PyQt6 import sip
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PyQt6.QtGui import QBrush, QColor
 from PyQt6.QtWidgets import (
     QCheckBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QPlainTextEdit, QPushButton, QSplitter,
-    QTableView, QTabWidget, QVBoxLayout, QWidget,
+    QHeaderView, QTableView, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from components.collab_repo import session
 from components.collab_repo.share_dialog import MembersTable
-from components.collab_repo.sync import apply_rows, flush_editor
+from components.collab_repo import sync
+from components.collab_repo.sync import apply_rows, flush_editor, skipped_message
 from core.collab.repo import merge, store
 from core.collab.repo.rows import build_index, take_snapshot
 from core.collab.roles import HOST, allowed
@@ -30,7 +32,14 @@ from plugins.common.tag_logic import TAG_STATUS_OK, compare_tags
 from utils.thread_utils import safe_shutdown_thread, single_shot
 
 SLICE = 12                     # proposals checked per timer tick
+PROBLEMS = 6                   # the column of the lazily checked problems
+CONFLICT_TINT = QBrush(QColor(201, 161, 59, 70))        # translucent: fits a light and a dark theme
+WRAP_ROWS = 400                # up to this many rows the table grows each row to its whole text
 ItemKey = Tuple[str, Tuple[str, str, int], str]
+
+
+def HEADERS() -> List[str]:
+    return [tr("Row"), tr("Member"), tr("Status"), tr("Was"), tr("Yours now"), tr("Proposal"), tr("Problems")]
 
 
 def item_key(item: merge.ReviewItem) -> ItemKey:
@@ -70,8 +79,10 @@ class ReviewModel(QAbstractTableModel):
         self._all: List[merge.ReviewItem] = []
         self._shown: List[merge.ReviewItem] = []
         self._conflicts_only = False
+        self._row_of: Dict[ItemKey, int] = {}
         self._problems: Dict[ItemKey, str] = {}
         self._queue: List[merge.ReviewItem] = []
+        self._queued: Set[ItemKey] = set()
         self._ticking = False
 
     # -- items
@@ -79,6 +90,7 @@ class ReviewModel(QAbstractTableModel):
         self._all = list(items)
         self._problems.clear()
         self._queue.clear()
+        self._queued.clear()
         self._refilter()
 
     def set_conflicts_only(self, on: bool) -> None:
@@ -88,7 +100,11 @@ class ReviewModel(QAbstractTableModel):
     def _refilter(self) -> None:
         self.beginResetModel()
         self._shown = [i for i in self._all if i.status == "conflict" or not self._conflicts_only]
+        self._row_of = {item_key(i): row for row, i in enumerate(self._shown)}
         self.endResetModel()
+
+    def shown_count(self) -> int:
+        return len(self._shown)
 
     def remove(self, items: List[merge.ReviewItem]) -> None:
         gone = {item_key(i) for i in items}
@@ -104,7 +120,7 @@ class ReviewModel(QAbstractTableModel):
     def mark_approved(self, item: merge.ReviewItem, login: str) -> None:
         if login not in item.approved_by:
             item.approved_by.append(login)
-        row = self._shown.index(item) if item in self._shown else -1
+        row = self._row_of.get(item_key(item), -1)
         if row >= 0:
             self.dataChanged.emit(self.index(row, 1), self.index(row, 1))
 
@@ -119,9 +135,10 @@ class ReviewModel(QAbstractTableModel):
         self._ticking = False
         for item in self._queue[:SLICE]:
             self.problems_of(item)
-            if item in self._shown:
-                row = self._shown.index(item)
-                self.dataChanged.emit(self.index(row, 5), self.index(row, 5))
+            self._queued.discard(item_key(item))
+            row = self._row_of.get(item_key(item), -1)
+            if row >= 0:
+                self.dataChanged.emit(self.index(row, PROBLEMS), self.index(row, PROBLEMS))
         del self._queue[:SLICE]
         self._schedule()
 
@@ -135,34 +152,39 @@ class ReviewModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._shown)
 
     def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return 0 if parent.isValid() else 6
+        return 0 if parent.isValid() else len(HEADERS())
 
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole):
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-            return [tr("Row"), tr("Member"), tr("Was"), tr("Yours now"), tr("Proposal"), tr("Problems")][section]
+            return HEADERS()[section]
         return None
 
     def _text(self, item: merge.ReviewItem, column: int) -> str:
         if column == 0:
             return f"{item.key[1]} · {item.key[2] + 1}"
         if column == 1:
-            text = item.login + (" · " + tr("conflict") if item.status == "conflict" else "")
-            return text + (" · " + tr("approved by {names}").format(names=", ".join(item.approved_by))
-                           if item.approved_by else "")
-        if column == 5:
+            return item.login + (" · " + tr("approved by {names}").format(names=", ".join(item.approved_by))
+                                 if item.approved_by else "")
+        if column == 2:
+            return tr("conflict") if item.status == "conflict" else ""
+        if column == PROBLEMS:
             key = item_key(item)
-            if key not in self._problems and item not in self._queue:
+            if key not in self._problems and key not in self._queued:
+                self._queued.add(key)
                 self._queue.append(item)
                 self._schedule()
             return self._problems.get(key, "")
-        return (item.base, item.mine, item.proposal)[column - 2]
+        return (item.base, item.mine, item.proposal)[column - 3]
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
         item = self.item_at(index.row())
-        if item is None or role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+        if item is None:
             return None
-        text = self._text(item, index.column())
-        return text.replace("\n", " ⏎ ") if role == Qt.ItemDataRole.DisplayRole else text
+        if role == Qt.ItemDataRole.BackgroundRole:
+            return CONFLICT_TINT if item.status == "conflict" else None
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            return None
+        return self._text(item, index.column())
 
 
 @dataclass
@@ -194,6 +216,7 @@ class ReviewWindow(QWidget):
         self._decisions = store.Decisions()
         self._workers: List[Any] = []
         self._busy = False
+        self._reload_wanted = False
         self.setWindowTitle(tr("To Review"))
         self.resize(1100, 700)
         self._build()
@@ -220,7 +243,11 @@ class ReviewWindow(QWidget):
         self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.table.setWordWrap(True)
         self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        header = self.table.horizontalHeader()
+        for column in range(self.model.columnCount()):       # the three texts and the problems share the width
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents if column < 3
+                                        else QHeaderView.ResizeMode.Stretch)
+        self.model.modelReset.connect(self._fit_rows)
         self.table.doubleClicked.connect(self._open_row)
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._show_detail())
         split.addWidget(self.table)
@@ -279,6 +306,12 @@ class ReviewWindow(QWidget):
         self.tabs.addTab(self.skipped, tr("Skipped"))
         self._set_busy(False)
 
+    def _fit_rows(self) -> None:
+        """Rows grow to their whole text; a very long list keeps the default height (the pane shows the text)."""
+        mode = (QHeaderView.ResizeMode.ResizeToContents if self.model.shown_count() <= WRAP_ROWS
+                else QHeaderView.ResizeMode.Fixed)
+        self.table.verticalHeader().setSectionResizeMode(mode)
+
     # ------------------------------------------------------------ state
     def _is_owner(self) -> bool:
         return self._loaded is not None and store.room_role(self._loaded.role) == HOST
@@ -309,6 +342,8 @@ class ReviewWindow(QWidget):
             else:
                 self._say(str(value))
                 session.notify(self, str(value), True)
+            if self._reload_wanted and not self._busy:
+                self.reload()
 
         worker = session.run_in_background(self, work, finished)
         if worker is not None:
@@ -316,6 +351,11 @@ class ReviewWindow(QWidget):
 
     # ------------------------------------------------------------ loading
     def reload(self) -> None:
+        """Read the inbox files again. A busy window keeps what it is doing: a late decision must not be lost."""
+        if self._busy:
+            self._reload_wanted = True            # runs when the current operation ends
+            return
+        self._reload_wanted = False
         found = session.open_project(self.mw)
         if found is None:
             self.close()
@@ -369,13 +409,28 @@ class ReviewWindow(QWidget):
         self._start(lambda _cancelled: store.write_decisions(folder, snapshot),
                     lambda _v: self._say(tr("Decision saved.")), tr("Saving the decision…"))
 
+    def _apply_items(self, rows: List[Tuple[merge.ReviewItem, str]], then: Callable[[], None]) -> None:
+        """Write proposals into the project, drop the applied ones from the list, save the project, then ``then``.
+
+        A row that is no longer as the list showed it is left alone and the window reloads after the save."""
+        skipped = apply_rows(self.mw, [(i.block, i.string, text, i.mine) for i, text in rows])
+        left = {(b, s) for b, s, _t, _o in skipped}
+        self.model.remove([i for i, _t in rows if (i.block, i.string) not in left])
+
+        def saved() -> None:
+            then()
+            if skipped:
+                session.notify(self, skipped_message(len(skipped)))
+                self.reload()
+
+        sync.save_then(self.mw, saved)
+
     def accept_selected(self) -> None:
         items = self._selected()
         if items and self._is_owner() and not self._busy:
-            apply_rows(self.mw, [(i.block, i.string, i.proposal) for i in items])
-            self.model.remove(items)
-            self._say(tr("Accepted {count}. They are in your project; Publish writes them to the repo folder.")
-                      .format(count=len(items)))
+            self._apply_items([(i, i.proposal) for i in items], lambda: self._say(
+                tr("Accepted {count}. They are in your project; Publish writes them to the repo folder.")
+                .format(count=len(items))))
 
     def reject_selected(self) -> None:
         items = self._selected()
@@ -398,11 +453,12 @@ class ReviewWindow(QWidget):
         edited, ok = QInputDialog.getMultiLineText(self, tr("Edit"), tr("The text to accept:"), item.proposal)
         if not ok:
             return
-        apply_rows(self.mw, [(item.block, item.string, edited)])
-        if edited != item.proposal:
-            merge.accepted_with_edit(self._decisions, item)
-        self.model.remove([item])
-        self._save_decisions()
+        def decided() -> None:
+            if edited != item.proposal:
+                merge.accepted_with_edit(self._decisions, item)
+            self._save_decisions()
+
+        self._apply_items([(item, edited)], decided)
 
     def approve_selected(self) -> None:
         items = self._selected()
@@ -425,15 +481,21 @@ class ReviewWindow(QWidget):
         if not session.confirm(self, tr("Write the current project texts, the member list and your decisions to the "
                                         "repo folder? Nothing is published until you press this button.")):
             return
-        flush_editor(self.mw)
+        sync.save_then(self.mw, lambda: self._publish(members))        # main comes from the saved project
+
+    def _publish(self, members: List[store.Member]) -> None:
+        if self._loaded is None or self._busy:
+            return
         snapshot, names = take_snapshot(self.mw)
-        ctx, decisions = self._loaded.ctx, copy.deepcopy(self._decisions)
+        ctx, decisions, guard = self._loaded.ctx, copy.deepcopy(self._decisions), session.WriteGuard()
 
         def work(cancelled):
             index = build_index(names, snapshot.data, cancelled)
             old = store.read_collab(ctx.repo)
-            plan = merge.plan_publish(snapshot, index, "owner", members, old["project"], old,
+            role = session.file_role(store.read_members(ctx.repo), ctx.login)      # the core refuses a non-owner
+            plan = merge.plan_publish(snapshot, index, role, members, old["project"], old,
                                       store.read_reviews(ctx.repo), decisions, cancelled)
+            guard.begin_write(cancelled)
             merge.write_publish(ctx.repo, ctx.project_dir, plan)
             return plan.collab["revision"]
 

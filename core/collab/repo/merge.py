@@ -88,6 +88,17 @@ def finish_get(plan: GetPlan, take_theirs: Iterable[str]) -> GetResult:
                      len(plan.conflicts) - len(replaced), len(replaced))
 
 
+def base_after_get(result: GetResult, old: Base, skipped: Iterable[Key]) -> Base:
+    """The base to write after a Get. A row whose text could not be applied (it changed meanwhile) keeps its old
+    base value, so the next Get sees the shared text as new and the row is not taken as the member's own change."""
+    files = {f: {b: list(rows) for b, rows in blocks.items()} for f, blocks in result.base.files.items()}
+    for file, block, row in skipped:
+        rows = files.get(file, {}).get(block)
+        if rows is not None and row < len(rows):
+            rows[row] = old.value((file, block, row))
+    return Base(result.base.revision, files)
+
+
 def get_message(plan: GetPlan, result: GetResult) -> str:
     return tr("Got revision {revision}: {taken} texts taken, {kept} conflicts kept as yours, "
               "{replaced} replaced by the shared text, {accepted} of your changes accepted, "

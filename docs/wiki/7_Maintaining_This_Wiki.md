@@ -28,6 +28,7 @@ English files in `docs/wiki/` are the source of truth. `docs/wiki/uk/` is the Uk
 | AI Translate / Variation / Chat / providers | `11_AI_Translation.md` |
 | Picoripi Companion (mobile PWA and sync server) | `12_Picoripi_Companion.md` |
 | Rooms (working together), progress page, team board | `13_Working_Together.md` |
+| Shared translation through a repo folder: share, join, get, send, review, publish, access package | `14_Shared_Translation.md` |
 | First start, install, first project and where to read next (`img/getting_started/`) | `0_Getting_Started.md` |
 | Project Manager window | `Project_Manager.md` |
 | The new-project wizard for every kind of game | `New_Project_Scenarios.md` |

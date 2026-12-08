@@ -111,7 +111,9 @@ def project_name(mw: Any) -> Optional[str]:
 def apply_phone_edits(mw: Any, edits: List[tuple], action_type: str = REMOTE) -> Set[int]:
     """Write phone texts into the project through ``DataStateProcessor``; refresh the blocks they touched."""
     touched: Set[int] = set()
-    # ponytail: one pass on the GUI thread; phone edits are few. Slice like the room's join if this ever stalls.
+    # ponytail: one pass on the GUI thread. D21 measured 7 to 10 us per row on the real path, so 20,000 rows
+    # (a big Get or Accept) take about 0.2 s plus one refresh per touched block. The room join's sliced apply is
+    # tied to its handler (a generator in the room's turn queue); give this its own turns above ~50,000 rows.
     for block, string, text in edits:
         mw.data_processor.update_edited_data(block, string, text, action_type=action_type, skip_ui_refresh=True)
         touched.add(block)

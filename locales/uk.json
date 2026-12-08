@@ -3758,5 +3758,12 @@
   "Keep my text:": "Лишити мій текст:",
   "Take the shared text:": "Взяти спільний текст:",
   "The shared texts could not be applied: {error}": "Спільні тексти не вдалося застосувати: {error}",
-  "Sent {count} changes. They wait for the owner's decision.": "Надіслано змін: {count}. Вони чекають на рішення власника."
+  "Sent {count} changes. They wait for the owner's decision.": "Надіслано змін: {count}. Вони чекають на рішення власника.",
+  "Cancelled. Nothing was written.": "Скасовано. Нічого не записано.",
+  "This repo folder belongs to another project. Choose an empty folder or the folder of this project.": "Ця тека репозиторію належить іншому проєкту. Оберіть порожню теку або теку цього проєкту.",
+  "{done} The package was not created (cancelled).": "{done} Пакет не створено (скасовано).",
+  "{count} rows changed meanwhile and were left alone; reload the list.": "Рядків, що змінилися за цей час і лишилися без змін: {count}; оновіть список.",
+  "The project could not be saved, so nothing was written to the repo folder.": "Проєкт не вдалося зберегти, тому в теку репозиторію нічого не записано.",
+  "no reason given": "причину не вказано",
+  "and {count} more": "і ще {count}"
 }

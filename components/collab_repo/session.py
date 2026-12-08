@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from components.companion.background_call import CompanionCallWorker, run_companion_call
 from core.collab.repo import store
-from core.collab.repo.rows import RepoError, never, same_login
+from core.collab.repo.rows import Cancelled, RepoError, never, same_login
 from core.i18n import tr
 from utils import app_mode
 from utils.logging_utils import log_error, log_info
@@ -35,18 +35,36 @@ def title() -> str:
     return tr("Shared Translation")
 
 
-def notify(mw: Any, text: str, warning: bool = False) -> None:
-    """Tell the user something. Headless runs show nothing (tests replace this function to read the text)."""
+class WriteGuard:
+    """Tells a worker's runner whether the first write has started.
+
+    A cancel before that stops the worker with nothing written; after it the cancel is ignored, so the result
+    (what was written) is always reported."""
+
+    def __init__(self) -> None:
+        self.writing = False
+
+    def begin_write(self, cancelled: Callable[[], bool]) -> None:
+        """Call right before the first write of an operation."""
+        if cancelled():
+            raise Cancelled(tr("Cancelled. Nothing was written."))
+        self.writing = True
+
+
+def notify(mw: Any, text: str, warning: bool = False, detail: str = "") -> None:
+    """Tell the user something, with optional details. Headless runs show nothing (tests replace this function)."""
     if app_mode.headless:
-        log_info(f"Shared translation: {text}")
-    elif warning:
-        QMessageBox.warning(mw, title(), text)
-    else:
-        QMessageBox.information(mw, title(), text)
+        log_info(f"Shared translation: {text} {detail}")
+        return
+    box = QMessageBox(QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Information, title(), text,
+                      QMessageBox.StandardButton.Ok, mw)
+    if detail:
+        box.setDetailedText(detail)
+    box.exec()
 
 
 def confirm(parent: Any, text: str) -> bool:
-    """Ask a yes/no question. Headless runs have nobody to ask and go on."""
+    """Ask a yes/no question. Headless runs have nobody to ask and go on (tests replace this function)."""
     if app_mode.headless:
         return True
     return QMessageBox.question(parent, title(), text) == QMessageBox.StandardButton.Yes
@@ -111,8 +129,10 @@ def _inline(call: Callable[[Callable[[], bool]], Any], on_result: Callable[[Any]
 
 
 def run_repo_call(mw: Any, work: Callable[[Callable[[], bool]], Any], on_done: Callable[[Any], None],
-                  label: str) -> None:
-    """Run ``work(cancelled)`` in a thread behind a cancellable progress window; ``on_done(value)`` on success."""
+                  label: str, guard: Optional[WriteGuard] = None) -> None:
+    """Run ``work(cancelled)`` in a thread behind a cancellable progress window; ``on_done(value)`` on success.
+
+    With a ``guard``, a cancel after the worker started writing is ignored and the result is reported."""
     def done(result: Any) -> None:
         if result is None:
             notify(mw, tr("The operation failed; see the log."), True)
@@ -125,7 +145,8 @@ def run_repo_call(mw: Any, work: Callable[[Callable[[], bool]], Any], on_done: C
     if app_mode.headless:
         _inline(call, done)
     else:
-        run_companion_call(mw, call, done, label=label, title=title())
+        run_companion_call(mw, call, done, label=label, title=title(),
+                           keep_result=(lambda: guard.writing) if guard else None)
 
 
 def run_in_background(owner: QObject, work: Callable[[Callable[[], bool]], Any],

@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-21
 owns: plugins
-tokens: 66.5k
+tokens: 67.3k
 ---
 # Нотатки по іграх
 

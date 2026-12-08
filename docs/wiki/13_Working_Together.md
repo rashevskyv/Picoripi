@@ -2,12 +2,15 @@
 status: current
 updated: 2026-10-12
 owns: core/collab
-tokens: 2.9k
+tokens: 3.0k
 purpose: Rooms, roles, claims, comments
 ---
 # Working Together and Progress
 
 **Language:** English · [Українська](uk/13_Working_Together.md)
+
+Rooms need a live host. To work together without one, through a shared folder, see
+[Shared Translation](14_Shared_Translation.md).
 
 ## Rooms
 
@@ -166,4 +169,4 @@ joins and then once a minute while edits happen.
 <!-- wiki-nav -->
 ---
 
-**Previous:** [Building a mod and testing it in the game](Build_and_Test.md) · [Back to the wiki index](README.md) · **Next:** [Picoripi Companion (Mobile PWA & Sync)](12_Picoripi_Companion.md)
+**Previous:** [Building a mod and testing it in the game](Build_and_Test.md) · [Back to the wiki index](README.md) · **Next:** [Shared Translation](14_Shared_Translation.md)

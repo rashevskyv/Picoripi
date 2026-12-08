@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-01
 owns: docs/wiki
-tokens: 1.1k
+tokens: 1.2k
 purpose: Wiki index and reading order
 ---
 # Picoripi Wiki
@@ -36,6 +36,7 @@ When product behaviour changes, update the **owning** page in [7](7_Maintaining_
 | [Fonts and textures](Fonts_and_Textures.md) | Font Editor and Textures window |
 | [Building a mod and testing it in the game](Build_and_Test.md) | Build, export, run in an emulator, test on hardware |
 | [Working Together and Progress](13_Working_Together.md) | Rooms, conflicts, progress page and team board |
+| [Shared Translation](14_Shared_Translation.md) | Share a project through a repo folder: join, get, send, review, publish |
 | [Picoripi Companion (Mobile PWA & Sync)](12_Picoripi_Companion.md) | Mobile PWA, phone review, sync server |
 
 ### Look it up

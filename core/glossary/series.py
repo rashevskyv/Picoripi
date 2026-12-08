@@ -33,6 +33,14 @@ FOLDER_FILE = "glossary.json"
 _SETTLED_SERIES_STATUSES = frozenset({"agreed", "resolved"})
 
 
+def newest_glossary_in(directory: Path) -> Optional[Path]:
+    """The glossary file of a project folder (``glossary.json`` or ``glossary.md``); the newer one if both exist."""
+    json_p, md_p = directory / "glossary.json", directory / "glossary.md"
+    if json_p.exists() and md_p.exists():
+        return md_p if md_p.stat().st_mtime > json_p.stat().st_mtime else json_p
+    return json_p if json_p.exists() else (md_p if md_p.exists() else None)
+
+
 def series_dir() -> Path:
     """Where imported series glossaries live (read at call time: tests move SETTINGS_DIR)."""
     return constants.SETTINGS_DIR / "series_glossaries"

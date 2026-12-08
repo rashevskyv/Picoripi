@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-14
 owns: decisions and their reasons
-tokens: 30.1k
+tokens: 32.1k
 purpose: Why the code is the way it is: one short record per decision
 ---
 # Decisions
@@ -1245,3 +1245,83 @@ window saves a project; that is the next change (write through `DataStateProcess
 
 **Cost.** Unsaved edits in an open window are invisible. `scan_string` does not measure width: that needs the
 project's font map, and the editor builds it from window state. Strings of a project are not exposed yet.
+
+## D51. Shared translation through a repository folder: fork-and-inbox, the owner publishes (2026-12-08, owner)
+
+**Context.** Rooms (`core/collab/`) need a live host and the same game files on every computer. The owner wants
+co-translators without a VPS and without invite tokens. The final target is a public GitHub translation repo with
+`members.json`: members submit by pull request that touches only their own `inbox/<login>.json`; only the owner writes
+`main`. No original text, font or texture may be in the public repo.
+**Decision.** Stage 1 is the same tree in a plain local folder (the "repo folder"); a later GitHub transport only syncs
+a checkout. Rooms stay as they are. Code: `core/collab/repo/` (no Qt: `rows`, `store`, `merge`, `package`) and
+`components/collab_repo/` (Tools → Shared Translation). All files are UTF-8 JSON, written atomically, with
+`"format": 1`; another number is refused, never half-read; unknown fields are ignored.
+
+*Repo folder (public in the end)*
+- `collab.json`: `project {id, name, plugin}` (an allow-list), `source_fingerprint`, `revision` (int, +1 per Publish),
+  `repos {translation, patch_gc, patch_hd}` (addresses, free text; the dialog calls the last two "Patch repository 1, 2").
+- `members.json`: `members [{login, id, role}]`. `role` is `owner`, `moderator`, `translator` or `observer`; exactly one
+  owner; logins unique without case; `id` is reserved for the GitHub id (null now).
+- `main/<source_file>.json`: `file`, `blocks {<block name>: [{src, text}, ...]}`. The list index is the row number.
+- `inbox/<login>.json` (written only by that member; every Send replaces it): `login`, `revision` (the main revision
+  the member last got), `changes [{file, block, row, src, base, text}]`, `approvals [{login, file, block, row,
+  text_hash}]` (`login` = author of the approved change; only a moderator fills it), and `comments`, `votes`,
+  `glossary`: written empty, ignored on read (later stages).
+- `reviews/<login>.json` (written by the owner at Publish): `rejected [{file, block, row, text_hash, reason}]`.
+  It only grows; a "accepted with an edit" is stored as a rejection of the proposal with that reason.
+
+*Local, in the project folder, never in the repo*
+- `collab/config.json`: `repo` (path), `login`.
+- `collab/base.json`: `revision`, `files {file: {block: [text value, ...]}}` = main as of the last Get.
+- `collab/decisions.json` (owner or moderator, until Publish or Send): `rejected {login: [rejection]}` and
+  `approvals [{login, file, block, row, text_hash}]`. Publish clears it.
+
+**Row key** = `(source_file with "/", data-block name, row index)`, written `file::block::row`. The block name is the one
+the data store shows. `SavedTranslationsManager._block_key_prefix` is not used: one project block without `internal_key`
+that parses into several data blocks gives every part the same prefix (`handlers/project_action/load_worker.py`, lines
+189-198). A project where `(source_file, block name)` is not unique cannot be shared; the message names the pairs.
+**Source hash** `src` = first 16 hex of sha256 of the exact original text (UTF-8, no normalisation).
+**Text value** is the translation string, or `null` when the row's current text equals the original. An untranslated row
+publishes `text: null`, so the original text never enters the folder; reading `null` means "the local original".
+**Source fingerprint** = sha256 of the sorted lines `file TAB block TAB row TAB src`. Get, and the package import, are
+refused when it differs from `collab.json`. A row whose `src` differs, or whose key is absent, is skipped and counted.
+**Three-way merge per row.** For every main row with the same `src` and `theirs != base`, the sides `base` (`base.json`;
+absent = `null`), `theirs` (main) and `mine` go through `core.companion_strings.sort_phone_edits`: take (mine = base),
+nothing (mine = theirs), conflict (the user picks per row; Cancel changes nothing, `base.json` stays). Texts enter the
+project only through `DataStateProcessor` (undoable) and `base.json` moves after that succeeded. Get saves the project
+first. A row that changed while the conflict window was open is skipped and reported. The message counts taken,
+kept, replaced, accepted and rejected own changes (with the reasons) and skipped rows. Send writes the rows whose text
+value differs from base, minus texts the owner already rejected.
+**Roles** go through `allowed` in `core/collab/roles.py` only: owner = `HOST`; `edit` = may send (owner, moderator,
+translator); `approve` = may pre-approve (owner, moderator); review, Accept, Reject, Edit and Publish are owner only.
+Nothing is written to the repo folder before Publish; the first Share is a Publish of revision 1. Publish and Create
+Package save the project first. Share refuses a repo folder that belongs to another owner or another project.
+**The inbox is untrusted input** (it will arrive by pull request). A file is read only when its name = its `login` field
+= a member of `members.json` whose role may edit, it is valid JSON of at most 20 MB with format 1, and the schema is
+exact (texts at most 100,000 characters). Each change must name an existing row with the same `src`; each approval must
+name another member and come from a role that may approve. Everything else is listed on the Skipped tab with a reason
+and never applied. A login is ASCII `A-Z a-z 0-9 - _`, 1 to 39 characters, no Windows device name.
+**Access package** (owner to member, private) is a zip built from an explicit allow-list: `manifest.json`, `source/**`,
+`translation/**`, `fonts/**`, `textures/**`, `glossary/**`, `settings.json`, `base.json`. Never the `.uiproj`, never
+`project_settings.json` (API keys, external tools, absolute paths); links, junctions, dot files, `*.bak*`, `collab/` are
+skipped; a folder that is or holds the project folder is refused. `settings.json` holds only keys named in
+`core/collab/repo/package.py` (`_SETTINGS`), each with a type check, and drops a value that looks like a path, a URL or
+expandable text (`%VAR%`, `$`). `block_names` must travel (they make both sides' row keys equal), so a bad value refuses.
+`string_metadata` keeps only `font_file` and `width`. `default_tag_mappings` does not travel: saving it writes the
+plugin's per-user `aliases.json` and would change the member's other projects of that plugin. Import refuses an entry
+name with `\`, `:`, `..`, a device name, a trailing dot or space, a link, an unknown top-level name, a duplicate that
+differs only by case, more than 200,000 entries or 4 GiB (also counted while unpacking), a plugin this Picoripi lacks, a
+stale fingerprint and a target folder that is not empty; on an error it removes what it wrote. The member project is
+made by `ProjectManager.create_new_project`, not by copying a `.uiproj`. Tests plant a sentinel secret and a sentinel
+original string and look for them in every byte of the package and of the repo folder.
+
+**Cost / known limits.**
+- N64 projects: `Block.source_file` is the ROM file name, so two people with differently named ROM files get different
+  fingerprints. A stable per-source id is needed later.
+- A local block rename changes the key and the fingerprint; Get is refused until the name is restored.
+- Fonts and text textures outside the project's source folder travel only when the owner adds their folder in Share;
+  they are always unpacked under `fonts/extra<N>` (the "textures" kind of `export_package` has no dialog field).
+- The series glossary is copied into the member project at package time and does not follow later changes.
+- `reviews/*` only grows; a moderator's approvals are re-sent with every Send.
+- No live "new / mine" counters in the toolbar. Comments, votes, glossary proposals, the GitHub transport with device
+  sign-in, the web page and the co-author ROM build are later stages.

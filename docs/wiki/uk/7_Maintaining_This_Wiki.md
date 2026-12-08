@@ -28,6 +28,7 @@ tokens: 1.4k
 | Picoripi Companion (мобільний PWA та сервер синхронізації) | `12_Picoripi_Companion.md` | `uk/12_…` |
 | Вікі як вебсайт (GitHub Pages, збирає `scripts/build_wiki_site.py` з `docs/wiki`; `.github/workflows/wiki-site.yml`) | власного тексту немає: редагуйте сторінки |
 | Кімнати (спільна робота), сторінка прогресу, таблиця команди | `13_Working_Together.md` |
+| Спільний переклад через теку репозиторію: поділитися, приєднатися, отримати, надіслати, розгляд, публікація, пакет доступу | `14_Shared_Translation.md` |
 | Перший запуск, встановлення, перший проєкт і куди читати далі (`img/getting_started/`) | `0_Getting_Started.md` |
 | Вікно Менеджера проєктів | `Project_Manager.md` |
 | Майстер нового проєкту для кожного виду гри | `New_Project_Scenarios.md` |

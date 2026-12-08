@@ -172,4 +172,4 @@ flowchart LR
 <!-- wiki-nav -->
 ---
 
-**Назад:** [Спільна робота і прогрес](13_Working_Together.md) · [До змісту вікі](README.md) · **Далі:** [Рецепти: я хочу ...](Recipes.md)
+**Назад:** [Спільний переклад](14_Shared_Translation.md) · [До змісту вікі](README.md) · **Далі:** [Рецепти: я хочу ...](Recipes.md)
