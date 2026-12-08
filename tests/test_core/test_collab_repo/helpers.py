@@ -19,9 +19,11 @@ class Person:
         self.names = list(names)
         self.data = [list(b) for b in data]
         self.edits = {}
+        self.file_texts = {}                       # the texts loaded from the translation file (edited_file_data)
 
     def snap(self):
-        return make_snapshot(self.names, [list(b) for b in self.data], [[] for _ in self.data], dict(self.edits))
+        from_file = [[self.file_texts.get((b, s)) for s in range(len(rows))] for b, rows in enumerate(self.data)]
+        return make_snapshot(self.names, [list(b) for b in self.data], from_file, dict(self.edits))
 
     def index(self):
         return build_index(self.names, self.data)
@@ -47,7 +49,7 @@ def publish(person, repo, members=MEMBERS, decisions=None):
 
 def plan_get(person, repo, login="olena"):
     return merge.plan_get(person.snap(), person.index(), store.read_collab(repo), store.read_main(repo),
-                          store.read_base(person.dir), store.read_reviews(repo).get(login, []))
+                          store.read_base(person.dir), store.reviews_for(store.read_reviews(repo), login))
 
 
 def get(person, repo, login="olena", take_theirs=()):
@@ -61,7 +63,7 @@ def get(person, repo, login="olena", take_theirs=()):
 def send(person, repo, role="translator", login="olena", approvals=()):
     base = store.read_base(person.dir)
     inbox = merge.build_inbox(person.snap(), person.index(), base, role, login,
-                              store.read_reviews(repo).get(login, []), list(approvals))
+                              store.reviews_for(store.read_reviews(repo), login), list(approvals))
     store.write_inbox(repo, login, inbox)
     return inbox
 

@@ -12,7 +12,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core.collab.repo.rows import (Cancelled, Key, RepoError, RowIndex, never, same_login, sanitize_login)
 from core.collab.roles import HOST, MODERATOR, OBSERVER, TRANSLATOR, allowed
@@ -22,7 +22,6 @@ from utils.atomic_io import atomic_write_json
 FORMAT = 1
 MAX_INBOX_BYTES = 20_000_000
 MAX_TEXT = 100_000
-MAX_CHANGES = 1_000_000
 FILE_ROLES = {"owner": HOST, "moderator": MODERATOR, "translator": TRANSLATOR, "observer": OBSERVER}
 
 Rows = Dict[str, Dict[str, List[Tuple[str, Optional[str]]]]]    # file -> block -> [(src, text value)]
@@ -104,7 +103,7 @@ def _json(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise RepoError(tr("{name} is missing.").format(name=path.name)) from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:      # RecursionError: JSON nested a hundred thousand deep
         raise RepoError(tr("{name} cannot be read: {error}").format(name=path.name, error=exc)) from None
 
 
@@ -120,7 +119,14 @@ def _load(path: Path) -> Dict[str, Any]:
 
 
 def _str(value: Any) -> bool:
-    return isinstance(value, str)
+    """A string that can be written as UTF-8 (JSON can carry a lone surrogate, a file cannot)."""
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _row(value: Any) -> bool:
@@ -128,11 +134,37 @@ def _row(value: Any) -> bool:
 
 
 def _opt(value: Any) -> bool:
-    return value is None or (isinstance(value, str) and len(value) <= MAX_TEXT)
+    return value is None or (_str(value) and len(value) <= MAX_TEXT)
 
 
 def _hash(value: Any) -> bool:
     return isinstance(value, str) and _HASH.fullmatch(value) is not None
+
+
+def room_role(role: Any) -> str:
+    """The room role (``core.collab.roles``) of a file role; ``RepoError`` for any other string."""
+    if role not in FILE_ROLES:
+        raise RepoError(tr("Unknown role '{role}'.").format(role=role))
+    return FILE_ROLES[role]
+
+
+def reviews_for(reviews: Dict[str, List[Rejection]], login: str) -> List[Rejection]:
+    """The rejections filed under ``login``, however its case is spelled."""
+    return [r for name, rows in reviews.items() if name.lower() == login.lower() for r in rows]
+
+
+def add_rejections(target: Dict[str, List[Rejection]], login: str, rows: List[Rejection],
+                   spellings: Optional[Dict[str, str]] = None) -> None:
+    """Add ``rows`` to ``target`` under one spelling of ``login`` (``spellings``: lower case -> as in members.json),
+    without repeating a ``(key, text_hash)`` that is there."""
+    spelled = (spellings or {}).get(login.lower())
+    name = spelled or next((k for k in target if k.lower() == login.lower()), login)
+    known = target.setdefault(name, [])
+    have = {(r.key, r.text_hash) for r in known}
+    for r in rows:
+        if (r.key, r.text_hash) not in have:
+            have.add((r.key, r.text_hash))
+            known.append(r)
 
 
 def _bad(path: Path, why: str = "") -> RepoError:
@@ -168,15 +200,16 @@ def read_collab(repo: Any) -> Dict[str, Any]:
 
 
 def write_collab(repo: Any, collab: Dict[str, Any]) -> None:
-    _write(Path(repo) / "collab.json", {k: collab[k] for k in ("project", "source_fingerprint", "revision", "repos")})
+    project = {k: collab["project"].get(k, "") for k in ("id", "name", "plugin")}      # an allow-list, nothing else leaks
+    _write(Path(repo) / "collab.json", {"project": project, "source_fingerprint": collab["source_fingerprint"],
+                                        "revision": collab["revision"], "repos": collab["repos"]})
 
 
 def check_members(members: List[Member]) -> None:
     seen = set()
     for m in members:
         sanitize_login(m.login)
-        if m.role not in FILE_ROLES:
-            raise RepoError(tr("Unknown role '{role}'.").format(role=m.role))
+        room_role(m.role)
         if m.login.lower() in seen:
             raise RepoError(tr("The login '{login}' is listed twice.").format(login=m.login))
         seen.add(m.login.lower())
@@ -189,7 +222,9 @@ def read_members(repo: Any) -> List[Member]:
     raw = _load(path).get("members")
     if not isinstance(raw, list) or not all(isinstance(m, dict) for m in raw):
         raise _bad(path)
-    members = [Member(str(m.get("login")), str(m.get("role")), m.get("id")) for m in raw]
+    if not all(_str(m.get("login")) and _str(m.get("role")) for m in raw):
+        raise _bad(path, tr("a member without a login or a role"))
+    members = [Member(m["login"], m["role"], m.get("id")) for m in raw]
     try:
         check_members(members)
     except RepoError as exc:
@@ -223,7 +258,14 @@ def read_main(repo: Any, cancelled: Callable[[], bool] = never) -> Rows:
     return out
 
 
+def check_main(main: Rows) -> None:
+    """Refuse a file name that cannot be a path under ``main/`` (call before the first write)."""
+    for file in main:
+        safe_path(Path("main"), file)
+
+
 def write_main(repo: Any, main: Rows) -> None:
+    check_main(main)
     for file, blocks in main.items():
         _write(main_path(repo, file), {"file": file, "blocks": {
             name: [{"src": src, "text": text} for src, text in rows] for name, rows in blocks.items()}})
@@ -245,10 +287,17 @@ def _rejection_json(r: Rejection) -> Dict[str, Any]:
 
 
 def read_reviews(repo: Any) -> Dict[str, List[Rejection]]:
-    """Every ``reviews/<login>.json``: the owner's rejections per member (the file stem is the login)."""
+    """Every ``reviews/<login>.json``: the owner's rejections per member (the file stem is the login).
+
+    A file whose stem is not a valid login is ignored: it cannot belong to a member, and a later Publish
+    must not fail on it."""
     folder = Path(repo) / "reviews"
     out: Dict[str, List[Rejection]] = {}
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            sanitize_login(path.stem)
+        except RepoError:
+            continue
         raw = _load(path).get("rejected")
         parsed = [_rejection(i) for i in raw] if isinstance(raw, list) else None
         if parsed is None or None in parsed:
@@ -276,15 +325,20 @@ def read_inboxes(repo: Any, members: List[Member], index: RowIndex,
     out = Inboxes()
     by_login = {m.login.lower(): m for m in members}
     folder = Path(repo) / "inbox"
+    done: Set[str] = set()                      # one file per member
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         if cancelled():
             raise Cancelled(tr("Synchronization cancelled."))
-        _read_inbox(path, by_login, index, out)
+        _read_inbox(path, by_login, index, out, done)
     return out
 
 
-def _read_inbox(path: Path, by_login: Dict[str, Member], index: RowIndex, out: Inboxes) -> None:
-    member = by_login.get(path.stem.lower())
+def _read_inbox(path: Path, by_login: Dict[str, Member], index: RowIndex, out: Inboxes, done: Set[str]) -> None:
+    try:
+        sanitize_login(path.stem)               # ASCII only: no look-alike letter can lower-case into a login
+        member = by_login.get(path.stem.lower())
+    except RepoError:
+        member = None
     login = member.login if member else path.stem
 
     def skip(reason: str, what: str = "") -> None:
@@ -292,21 +346,24 @@ def _read_inbox(path: Path, by_login: Dict[str, Member], index: RowIndex, out: I
 
     if member is None:
         return skip(tr("not a member of this project"))
-    role = FILE_ROLES[member.role]
+    if member.login.lower() in done:
+        return skip(tr("the member has another inbox file"))
+    done.add(member.login.lower())
+    role = room_role(member.role)
     if not allowed(role, "edit"):
         return skip(tr("this role may not send changes"))
     try:
         if not path.is_file() or path.stat().st_size > MAX_INBOX_BYTES:
             return skip(tr("the file is too large"))
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return skip(tr("the file is not valid JSON"))
     if not isinstance(data, dict) or type(data.get("format")) is not int or data["format"] != FORMAT:
         return skip(tr("the file has an unsupported format"))
     if not _str(data.get("login")) or not same_login(data["login"], path.stem):
         return skip(tr("the login inside the file differs from the file name"))
     changes, approvals = data.get("changes"), data.get("approvals") or []
-    if not isinstance(changes, list) or len(changes) > MAX_CHANGES or not isinstance(approvals, list):
+    if not isinstance(changes, list) or not isinstance(approvals, list):
         return skip(tr("the file has the wrong structure"))
     seen = set()
     for item in changes:

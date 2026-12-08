@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from core.collab.repo import store
 from core.collab.repo.rows import (Cancelled, Key, RepoError, RowIndex, effective, key_string, never, original_at,
-                                   text_hash, value_at)
+                                   sanitize_login, text_hash, value_at)
 from core.collab.repo.store import (Approval, Base, Decisions, Inboxes, Member, Rejection, Rows, Skipped)
 from core.collab.roles import HOST, allowed
 from core.companion_strings import RowsSnapshot, StringConflict, sort_phone_edits
@@ -102,7 +102,9 @@ def build_inbox(snapshot: RowsSnapshot, index: RowIndex, base: Base, role: str, 
                 rejections: List[Rejection], approvals: List[Approval],
                 cancelled: Callable[[], bool] = never) -> Dict[str, Any]:
     """The whole ``inbox/<login>.json``: every row whose text differs from ``base``, minus rejected texts."""
-    if not allowed(store.FILE_ROLES[role], "edit"):
+    room = store.room_role(role)
+    login = sanitize_login(login)                    # the same string write_inbox names the file by
+    if not allowed(room, "edit"):
         raise RepoError(tr("Your role may not send changes."))
     rejected = {(r.key, r.text_hash) for r in rejections}
     changes = []
@@ -114,7 +116,7 @@ def build_inbox(snapshot: RowsSnapshot, index: RowIndex, base: Base, role: str, 
             if value == old or (key, text_hash(value, original_at(snapshot, b, s))) in rejected:
                 continue
             changes.append({"file": file, "block": name, "row": s, "src": index.src[key], "base": old, "text": value})
-    may_approve = allowed(store.FILE_ROLES[role], "approve")
+    may_approve = allowed(room, "approve")
     return {"format": store.FORMAT, "login": login, "revision": base.revision, "changes": changes,
             "approvals": [{"login": a.author, "file": a.key[0], "block": a.key[1], "row": a.key[2],
                            "text_hash": a.text_hash} for a in approvals] if may_approve else [],
@@ -182,6 +184,13 @@ def classify_inbox(snapshot: RowsSnapshot, index: RowIndex, inboxes: Inboxes,
 
 # ------------------------------------------------------------------ Publish
 
+def accepted_with_edit(decisions: Decisions, item: ReviewItem) -> None:
+    """The owner accepts proposal ``item`` as an edited text: the proposal itself is recorded as rejected, so the
+    next review does not show it again and the member's Get reports why. Apply the edited text yourself."""
+    store.add_rejections(decisions.rejected, item.login,
+                         [Rejection(item.key, item.text_hash, tr("Accepted with an edit."))])
+
+
 @dataclass
 class PublishPlan:
     collab: Dict[str, Any]
@@ -195,7 +204,7 @@ def plan_publish(snapshot: RowsSnapshot, index: RowIndex, role: str, members: Li
                  old_collab: Optional[Dict[str, Any]], old_reviews: Dict[str, List[Rejection]],
                  decisions: Decisions, cancelled: Callable[[], bool] = never) -> PublishPlan:
     """What Publish writes. ``old_collab`` is ``None`` for the first Publish (revision 1)."""
-    if store.FILE_ROLES[role] != HOST:
+    if store.room_role(role) != HOST:
         raise RepoError(tr("Only the owner can publish."))
     store.check_members(members)
     main: Rows = {}
@@ -203,11 +212,12 @@ def plan_publish(snapshot: RowsSnapshot, index: RowIndex, role: str, members: Li
         _check(cancelled)
         main.setdefault(file, {})[name] = [(index.src[(file, name, s)], value_at(snapshot, b, s))
                                            for s in range(len(snapshot.data[b]))]
-    reviews = {login: list(rows) for login, rows in old_reviews.items()}
-    for login, rows in decisions.rejected.items():
-        known = reviews.setdefault(login, [])
-        have = {(r.key, r.text_hash) for r in known}
-        known.extend(r for r in rows if (r.key, r.text_hash) not in have)
+    store.check_main(main)                           # everything is checked here: write_publish only writes
+    spellings = {m.login.lower(): m.login for m in members}
+    reviews: Dict[str, List[Rejection]] = {}
+    for source in (old_reviews, decisions.rejected):
+        for login, rows in source.items():
+            store.add_rejections(reviews, sanitize_login(login), rows, spellings)
     revision = (old_collab["revision"] if old_collab else 0) + 1
     collab = {"project": project, "source_fingerprint": index.fingerprint(), "revision": revision,
               "repos": (old_collab or {}).get("repos") or {"translation": "", "patch_gc": "", "patch_hd": ""}}
@@ -215,8 +225,11 @@ def plan_publish(snapshot: RowsSnapshot, index: RowIndex, role: str, members: Li
 
 
 def write_publish(repo: Any, project_dir: Any, plan: PublishPlan) -> None:
-    """Write the repo folder (``collab.json`` last, so a half-written Publish keeps the old revision),
-    then ``base.json``, then clear the local decisions that are now in ``reviews/``."""
+    """Write the repo folder, then ``base.json``, then clear the local decisions that are now in ``reviews/``.
+
+    ``plan_publish`` has checked every name, so this only does disk writes. The files are written one by one,
+    ``collab.json`` last. After a crash in between, a reader can see ``main/`` newer than ``revision``. That is
+    harmless: Get compares texts with its own base, not revisions. Publish again to finish."""
     store.write_main(repo, plan.main)
     store.write_members(repo, plan.members)
     store.write_reviews(repo, plan.reviews)

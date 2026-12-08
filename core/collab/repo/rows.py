@@ -13,12 +13,15 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.companion_strings import RowsSnapshot
+from core.companion_sync import _never as never      # the "not cancelled" default; re-exported for the package
 from core.i18n import tr
 
 Key = Tuple[str, str, int]          # (source file, block name, row)
 BlockName = Tuple[str, str]         # (source file, block name) of one data-store block
 
 _LOGIN = re.compile(r"[A-Za-z0-9_-]{1,39}")
+# A login becomes a file name; Windows cannot create these.
+_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{d}{n}" for d in ("COM", "LPT") for n in range(1, 10)}
 
 
 class RepoError(Exception):
@@ -27,10 +30,6 @@ class RepoError(Exception):
 
 class Cancelled(RepoError):
     """The worker was asked to stop."""
-
-
-def never() -> bool:
-    return False
 
 
 def src_hash(text: str) -> str:
@@ -57,9 +56,9 @@ def key_string(file: str, block: str, row: int) -> str:
 
 
 def sanitize_login(raw: Any) -> str:
-    """The login, or ``RepoError``: letters, digits, ``-`` and ``_``, 1 to 39 characters."""
+    """The login, or ``RepoError``: ASCII letters, digits, ``-`` and ``_``, 1 to 39 characters, no Windows device name."""
     login = str(raw or "").strip()
-    if not _LOGIN.fullmatch(login):
+    if not _LOGIN.fullmatch(login) or login.upper() in _DEVICE_NAMES:
         raise RepoError(tr("A login may use only the letters A-Z, digits, '-' and '_', 1 to 39 characters."))
     return login
 
