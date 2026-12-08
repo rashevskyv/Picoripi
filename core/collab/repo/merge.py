@@ -84,7 +84,7 @@ def finish_get(plan: GetPlan, take_theirs: Iterable[str]) -> GetResult:
     """``take_theirs``: keys (``StringConflict.key``) the user decided to replace. Others keep the user's text."""
     chosen = set(take_theirs)
     replaced = [(c.block, c.string, c.phone) for c in plan.conflicts if c.key in chosen]
-    return GetResult(plan.take + replaced, plan.base, len(plan.take) + len(replaced),
+    return GetResult(plan.take + replaced, plan.base, len(plan.take),     # taken: rows the member had not changed
                      len(plan.conflicts) - len(replaced), len(replaced))
 
 

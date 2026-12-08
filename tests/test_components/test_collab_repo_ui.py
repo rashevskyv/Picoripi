@@ -840,3 +840,38 @@ def test_closing_the_window_stops_a_running_load(world, qtbot, monkeypatch):
 
     assert seen["cancelled"] is True and world.owner.shared_review_window is None
     qtbot.waitUntil(lambda: not thread_utils._running, timeout=5000)
+
+
+# ------------------------------------------------------------------ polish
+
+def test_get_counts_are_disjoint_and_conflicts_are_named_by_block(world, monkeypatch):
+    world.owner.edit(NAMES[0], 0, "Їх0")
+    world.owner.edit(NAMES[0], 2, "Їх2")
+    core_publish(world.owner, world.repo)
+    world.member.edit(NAMES[0], 0, "Моє0")
+    world.member.edit(NAMES[0], 2, "Моє2")
+    seen = {}
+
+    class Dialog:
+        def __init__(self, conflicts, parent, **labels):
+            self.conflicts = conflicts
+            seen["rows"] = labels["row_labels"]
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+        def phone_keys(self):
+            return {c.key for c in self.conflicts}
+    monkeypatch.setattr(sync, "StringConflictDialog", Dialog)
+
+    sync.get_changes(world.member)
+
+    assert "0 texts taken, 0 conflicts kept as yours, 2 replaced" in world.said[-1]
+    assert sorted(seen["rows"].values()) == ["message · 1", "message · 3"]
+
+
+def test_send_with_nothing_to_send_says_so(world):
+    sync.send_changes(world.member)
+
+    assert world.said[-1] == "You have no changes to send."
+    assert (world.repo / "inbox" / "olena.json").is_file()

@@ -48,7 +48,8 @@ class StringConflictDialog(QDialog):
 
     def __init__(self, conflicts: List[StringConflict], parent: Optional[QWidget] = None, *,
                  title: Optional[str] = None, intro: Optional[str] = None,
-                 keep_label: Optional[str] = None, take_label: Optional[str] = None):
+                 keep_label: Optional[str] = None, take_label: Optional[str] = None,
+                 row_labels: Optional[Dict[str, str]] = None):
         """``title``, ``intro`` and the two labels let another flow (shared translation) reuse the dialog."""
         super().__init__(parent)
         self.setWindowTitle(title or tr("Translation Conflicts"))
@@ -63,7 +64,8 @@ class StringConflictDialog(QDialog):
         body = QWidget()
         rows = QVBoxLayout(body)
         for conflict in conflicts:
-            card = QGroupBox(tr("Block {block}, row {row}").format(block=conflict.block, row=conflict.string + 1), body)
+            card = QGroupBox((row_labels or {}).get(conflict.key) or tr("Block {block}, row {row}").format(
+                block=conflict.block, row=conflict.string + 1), body)
             card_layout = QVBoxLayout(card)
             card_layout.addWidget(QLabel(tr("Original:"), card))
             card_layout.addWidget(_text_box(conflict.original, card))

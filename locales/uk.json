@@ -3765,5 +3765,6 @@
   "{count} rows changed meanwhile and were left alone; reload the list.": "Рядків, що змінилися за цей час і лишилися без змін: {count}; оновіть список.",
   "The project could not be saved, so nothing was written to the repo folder.": "Проєкт не вдалося зберегти, тому в теку репозиторію нічого не записано.",
   "no reason given": "причину не вказано",
-  "and {count} more": "і ще {count}"
+  "and {count} more": "і ще {count}",
+  "You have no changes to send.": "У вас немає змін для надсилання."
 }

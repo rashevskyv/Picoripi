@@ -108,7 +108,8 @@ def _decide(mw: Any, snapshot: Any, names: List[Tuple[str, str]], ctx: session.C
             plan.conflicts, mw, title=tr("Shared Translation Conflicts"),
             intro=tr("These rows changed in the shared translation and in this project. Choose the text to keep for "
                      "each row. Cancel changes nothing."),
-            keep_label=tr("Keep my text:"), take_label=tr("Take the shared text:"))
+            keep_label=tr("Keep my text:"), take_label=tr("Take the shared text:"),
+            row_labels={c.key: f"{names[c.block][1]} · {c.string + 1}" for c in plan.conflicts})
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return                                # nothing taken, base.json untouched
         chosen = dialog.phone_keys()
@@ -171,6 +172,6 @@ def send_changes(mw: Any) -> None:
 
     session.run_repo_call(
         mw, work,
-        lambda count: session.notify(mw, tr("Sent {count} changes. They wait for the owner's decision.")
-                                     .format(count=count)),
+        lambda count: session.notify(mw, (tr("Sent {count} changes. They wait for the owner's decision.").format(count=count)
+                                    if count else tr("You have no changes to send."))),
         tr("Sending your changes…"), guard)
