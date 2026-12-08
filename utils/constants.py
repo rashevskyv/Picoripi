@@ -1,6 +1,6 @@
 """Application constants: version, settings directory, plugin folders, default tags."""
 from pathlib import Path
-APP_VERSION = "0.3.180"
+APP_VERSION = "0.3.181-dev"
 
 
 # Player tags
