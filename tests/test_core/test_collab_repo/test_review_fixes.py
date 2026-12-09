@@ -254,11 +254,47 @@ def test_publish_has_nothing_to_write_when_texts_members_and_decisions_are_uncha
         return merge.plan_publish(person.snap(), person.index(), "owner", members, PROJECT, store.read_collab(repo),
                                   store.read_reviews(repo), store.Decisions())
 
-    assert merge.nothing_to_publish(plan(), repo, store.Decisions())
+    def nothing(**kwargs):
+        return merge.nothing_to_publish(plan(**kwargs), repo, owner.dir, store.Decisions())
+
+    assert nothing()
     owner.set(("Shared/message.msbt", "message"), 0, "Привіт")
-    assert not merge.nothing_to_publish(plan(), repo, store.Decisions())
+    assert not nothing()
     publish(owner, repo)
-    assert merge.nothing_to_publish(plan(), repo, store.Decisions())
-    assert not merge.nothing_to_publish(plan(members=MEMBERS[:2]), repo, store.Decisions())
+    assert nothing()
+    assert not nothing(members=MEMBERS[:2])
     decided = store.Decisions(approvals=[store.Approval("olena", ("a", "b", 0), "h")])
-    assert not merge.nothing_to_publish(plan(), repo, decided)
+    assert not merge.nothing_to_publish(plan(), repo, owner.dir, decided)
+
+
+def test_publish_repairs_what_a_crash_or_damage_left(tmp_path):
+    repo = tmp_path / "repo"
+    owner = Person(tmp_path, "owner")
+    publish(owner, repo)
+
+    def nothing():
+        plan = merge.plan_publish(owner.snap(), owner.index(), "owner", MEMBERS, PROJECT, store.read_collab(repo),
+                                  store.read_reviews(repo), store.Decisions())
+        return merge.nothing_to_publish(plan, repo, owner.dir, store.Decisions())
+
+    assert nothing()
+    base = store.read_base(owner.dir)                      # a crash between write_collab and write_base
+    store.write_base(owner.dir, store.Base(base.revision - 1, base.files))
+    assert not nothing()
+    publish(owner, repo)
+    assert nothing()
+    collab = store.read_collab(repo)                       # a crash before write_collab: the old fingerprint stays
+    store.write_collab(repo, dict(collab, source_fingerprint="0" * 64))
+    assert not nothing()
+    publish(owner, repo)
+    main = repo / "main" / "rom.z64.json"                  # the same texts, an original text that changed
+    data = json.loads(main.read_text("utf-8"))
+    data["blocks"]["OoT messages"][0]["src"] = "0" * 16
+    main.write_text(json.dumps(data), "utf-8")
+    assert not nothing()
+    publish(owner, repo)
+    assert nothing()
+    main.write_text("{ damaged", "utf-8")                  # a damaged main file: Publish must be able to rewrite it
+    assert not nothing()
+    publish(owner, repo)
+    assert nothing()

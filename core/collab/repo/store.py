@@ -369,23 +369,26 @@ def _read_inbox(path: Path, by_login: Dict[str, Member], index: RowIndex, out: I
     for item in changes:
         change, why = _change(member, item, index)
         if change is None:
-            skip(why, _what(item))
+            skip(why, _what(item, index))
         elif change.key in seen:
-            skip(tr("the row is listed twice"), _what(item))
+            skip(tr("the row is listed twice"), _what(item, index))
         else:
             seen.add(change.key)
             out.changes.append(change)
     for item in approvals:
         approval, why = _approval(member, item, by_login, index, allowed(role, "approve"))
         if approval is None:
-            skip(why, _what(item))
+            skip(why, _what(item, index))
         else:
             out.approvals.append(approval)
 
 
-def _what(item: Any) -> str:
+def _what(item: Any, index: RowIndex) -> str:
+    """The row an item names, for the Skipped list: file / block name / row (a key holds only the ordinal)."""
     if isinstance(item, dict):
-        return f"{item.get('file')} / {item.get('block')} / {item.get('row')}"
+        block = item.get("block")
+        label = index.label(str(item.get("file")), block) if isinstance(block, str) else block
+        return f"{item.get('file')} / {label} / {item.get('row')}"
     return ""
 
 

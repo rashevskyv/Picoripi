@@ -1263,7 +1263,7 @@ unknown fields are ignored. One constant, `store.FORMAT`, covers the repo files 
   `repos {translation, patch_gc, patch_hd}` (addresses, free text; the dialog calls the last two "Patch repository 1, 2").
 - `members.json`: `members [{login, id, role}]`. `role` is `owner`, `moderator`, `translator` or `observer`; exactly one
   owner; logins unique without case; `id` is reserved for the GitHub id (null now).
-- `main/<source_file>.json`: `file`, `blocks {<block name>: [{src, text}, ...]}`. The list index is the row number.
+- `main/<source_file>.json`: `file`, `blocks {<block ordinal>: [{src, text}, ...]}`. The list index is the row number.
 - `inbox/<login>.json` (written only by that member; every Send replaces it): `login`, `revision` (the main revision
   the member last got), `changes [{file, block, row, src, base, text}]`, `approvals [{login, file, block, row,
   text_hash}]` (`login` = author of the approved change; only a moderator fills it), and `comments`, `votes`,
@@ -1277,16 +1277,21 @@ unknown fields are ignored. One constant, `store.FORMAT`, covers the repo files 
 - `collab/decisions.json` (owner or moderator, until Publish or Send): `rejected {login: [rejection]}` and
   `approvals [{login, file, block, row, text_hash}]`. Publish clears it.
 
-**Row key** = `(source_file with "/", data-block name, row index)`, written `file::block::row`. The block name is the one
-the data store shows. `SavedTranslationsManager._block_key_prefix` is not used: one project block without `internal_key`
-that parses into several data blocks gives every part the same prefix (`handlers/project_action/load_worker.py`, lines
-189-198). A project where `(source_file, block name)` is not unique cannot be shared; the message names the pairs.
-In a file-mode project (`is_directory_mode` false: one ROM or file) the user's file name must not reach a key, because
-two members name the same ROM differently: the file part is the constant `single_file`, and a block name that is only
-the file stem (`Block.name`, or `<stem> (Part n)` from the loader) becomes `block` / `block (Part n)`; names a plugin
-gives to the parts stay. Directory-mode keys are unchanged. The loader rebuilds `block_names` from the files on every
-open (`session_mixin.py` replaces them after the settings are read), so the carried `block_names` setting is not what
-keeps the keys equal; the fixed rule above is.
+**Row key** = `(source_file with "/", block ordinal, row index)`, written `file::block::row`. The block part is the
+ordinal (`0000`, `0001`, ...) of the data block among the data blocks of the same source file, counted in data-store
+order. The load worker (`handlers/project_action/load_worker.py`) emits data blocks in the order of the project blocks
+(the sync appends them in the parse order of the file) and, for a file that parses into several parts, in parse order.
+Both are the same on two computers that hold the same files and plugin, and the user cannot reorder them (drag and drop
+changes the virtual folders only). A rename of a block changes `Block.name` and `block_names`, never an ordinal, so it
+changes no key and not the source fingerprint. The name the user sees (a separate label: `rows.BlockNames.labels`)
+is used only for words: the conflict window, the review list, the Skipped list and the messages.
+`SavedTranslationsManager._block_key_prefix` is not used: one project block without `internal_key` that parses into
+several data blocks gives every part the same prefix (lines 189-198 of the load worker). If two machines order the
+blocks of a file differently, the original texts under the keys differ and the fingerprint refuses Get and the package.
+A repeated `(source_file, block key)` still cannot be shared. In a file-mode project (`is_directory_mode` false: one ROM
+or file) the user's file name must not reach a key, because two members name the same ROM differently: the file part is
+the constant `single_file` and the ordinals count all its blocks. Directory-mode keys count per source file.
+`main/<file>.json` keeps the blocks in ordinal order.
 **Source hash** `src` = first 16 hex of sha256 of the exact original text (UTF-8, no normalisation).
 **Text value** is the translation string, or `null` when the row's current text equals the original. An untranslated row
 publishes `text: null`, so the original text never enters the folder; reading `null` means "the local original".
@@ -1334,7 +1339,9 @@ and never applied. A login is ASCII `A-Z a-z 0-9 - _`, 1 to 39 characters, no Wi
 `project_settings.json` (API keys, external tools, absolute paths); links, junctions, dot files, `*.bak*`, `collab/` are
 skipped; a folder that is or holds the project folder is refused. `settings.json` holds only keys named in
 `core/collab/repo/package.py` (`_SETTINGS`), each with a type check, and drops a value that looks like a path, a URL or
-expandable text (`%VAR%`, `$`). `block_names` must travel (they make both sides' row keys equal), so a bad value refuses.
+expandable text (`%VAR%`, `$`). `block_names` travel so both sides show the same block names; a bad value refuses. A
+`*.part` file (a copy killed half-way) is skipped like a dot file. Export applies the import caps (entries, bytes) and
+refuses a package no member could import.
 `string_metadata` keeps only `font_file` and `width`. `default_tag_mappings` does not travel: saving it writes the
 plugin's per-user `aliases.json` and would change the member's other projects of that plugin. Import refuses an entry
 name with `\`, `:`, `..`, a device name, a trailing dot or space, a link, an unknown top-level name, a duplicate that
@@ -1346,9 +1353,12 @@ original string and look for them in every byte of the package and of the repo f
 **Cost / known limits.**
 - N64 projects: `Block.source_file` is the ROM file name, so two people with differently named ROM files get different
   fingerprints. A stable per-source id is needed later.
-- A local block rename changes the key and the fingerprint; Get is refused until the name is restored.
-  (The load-time name is kept nowhere: `load_worker` builds `block_names` from `Block.name`, which a rename overwrites.
-  A rename-proof key needs that name stored first.)
+- Two projects of one game whose plugin version orders the blocks of a file differently have different keys under
+  the same ordinals; the fingerprint refuses Get, and the owner sends a new package.
+- Publish writes `main/`, then the members, the reviews, `collab.json` and last the owner's `base.json`. After a crash in
+  between, the next Publish finds a difference (`merge.nothing_to_publish` compares `main/` with its original-text hashes,
+  `collab.json` without the revision, the members, the reviews and the local base) and finishes the job. A `main/` file
+  that cannot be read counts as "something to publish".
 
 **Assets inside the project (2026-12-09, owner).** A project whose fonts and text textures lie outside it is broken: the
 member's preview and the Fonts and Textures tools find nothing. So the package carries only what is inside the project,
@@ -1356,8 +1366,16 @@ and the program puts the files there. The earlier "Extra folders" list (unpacked
 is removed, with the `extra` argument of `export_package`.
 - `core/project_assets.py` (no Qt). `check` gives one entry per font or texture descriptor (and per non-empty fonts
   folder setting): `inside` (resolves under the source folder), `outside` (resolves, but not under it: a `../` candidate or
-  an absolute folder) or `missing`. It only globs. `collect` copies whole files, never overwrites, atomically
-  (`data_location_choice.copy_file_missing`), cancellable, and opens no archive.
+  an absolute folder), `missing`, `linked` (a part of the file's path inside the source folder is a link or a junction:
+  a package does not carry it) or, with the search roots given, `differs` (the counterpart under a search root has other
+  bytes: size first, then content, in the worker). `collect` copies whole files, never overwrites, atomically
+  (`data_location_choice.copy_file_missing`), cancellable, never follows a link or junction under a search root (such a
+  file stays missing) and opens no archive. A `../` candidate found outside gets a translated copy only when it lies
+  under the translation folder (sibling source and translation folders reach one file; that is no copy).
+- **Stale copies.** The project holds its own copy of each file. `project_assets.update_from_roots` overwrites the
+  `differs` files (source and translated copies) from the search roots, atomically (`copy_file_over`). The dialog asks
+  once ("edits made to the project's copies will be lost"). Create Package computes the check in a worker and asks one
+  question that names the counts of missing and differing entries.
 - **Layout rule.** A file lands in the source folder at the relative path of a candidate `path` that does not climb out
   (the path under the search root; a `../` is dropped for a file found outside), so the descriptors resolve without `../`.
   The translated copy goes to the same relative path under the translation folder. A fonts folder outside the project goes
@@ -1365,15 +1383,19 @@ is removed, with the `extra` argument of `export_package`.
 - **Hook** `BaseGameRules.get_asset_search_roots(project_dir) -> [(source_root, translation_root | None)]`: where the
   game's own files for the project can be found on this computer, laid out like the source folder. Default none. A
   candidate path is tried under each root; the first root that holds the main file wins. `zelda_tww` implements it for a
-  family project from `family.json` (the folder that holds `files/` above `sources[0]`, with the tail of `gc_translation`
-  removed for its translation root; the parent of `sources[1]` with its sibling `translation` folder).
+  family project from `family.json`: the sources are told apart by content (GameCube archives or not, as `scan_family`
+  does), never by their order. The GameCube root is the folder that holds `files/` above its source, with the tail of
+  `gc_translation` removed for its translation root; the Wii U root is the parent of its source with the sibling
+  `translation` folder.
 - **Family descriptors.** In a family project `zelda_tww` also returns the descriptors of `zelda_ww` (Wii U `bffnt_wiiu` /
   `bflim`; the format handlers are global). A family project is one with a `family.json`, or (a member's copy, which has
-  none) a source folder with `Shared` or `HD only`. A plain `zelda_tww` project is unchanged.
+  none) a source folder with `Shared` or `HD only`. Only a yes is remembered per project (`family.json` or the folders
+  may not exist yet at the first question). A plain `zelda_tww` project is unchanged.
 - **No new blocks.** In a family project `zelda_tww.includes_source_file` accepts only `Shared/` and `HD only/`, so the
   copied archives, fonts and layouts are never scanned for text (and never opened).
-- UI: Share lists the entries (in the project / outside / missing), **Copy into the Project**, **Find in Folder…** (an
-  extra search root the user picks); Create Package asks once when entries are not inside. Join names the missing ones.
+- UI: Share lists the entries (in the project / outside / missing / link / differs), **Copy into the Project**, **Update
+  from the Game Folders**, **Find in Folder…** (an extra search root the user picks; its subfolders are read in the
+  worker); Create Package asks once when entries are not inside or differ. Join names the missing ones.
   No Project Manager card issue: `read_card` reads only the `.uiproj` and never loads the plugin, and the check needs the
   plugin's descriptors.
 - The series glossary is copied into the member project at package time and does not follow later changes.

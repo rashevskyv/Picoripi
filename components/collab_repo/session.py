@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject
@@ -142,18 +142,26 @@ def remember_login(login: str) -> None:
     save_settings(shared_login=login)
 
 
-def asset_entries(rules: Any, project: Any, project_dir: Path) -> List[Any]:
-    """Worker side: where the game's fonts and textures of ``project`` are (``core.project_assets.check``)."""
+def asset_entries(rules: Any, project: Any, project_dir: Path, roots: Sequence[Any] = ()) -> List[Any]:
+    """Worker side: where the game's fonts and textures of ``project`` are (``core.project_assets.check``); with
+    ``roots`` it also finds the files that differ from the game folders."""
     fonts = rules.get_font_sources() if hasattr(rules, "get_font_sources") else []
     textures = rules.get_texture_sources() if hasattr(rules, "get_texture_sources") else []
     return project_assets.check(fonts, textures, dict(project.metadata), package.project_settings(project, project_dir),
-                                project_dir)
+                                project_dir, roots)
 
 
-def search_roots(rules: Any, project_dir: Path) -> List[Any]:
-    """Worker side: the folders where the plugin says the game's own files can be found."""
+def search_roots(rules: Any, project_dir: Path, picked: Sequence[Tuple[str, str]] = ()) -> List[Any]:
+    """Worker side: the folders where the plugin says the game's own files can be found, then the folders the user
+    picked (``(folder, translated folder or "")``; reading their subfolders is disk work too)."""
     getter = getattr(rules, "get_asset_search_roots", None)
-    return list(getter(str(project_dir))) if callable(getter) else []
+    roots = list(getter(str(project_dir))) if callable(getter) else []
+    for folder, translated in picked:
+        found = project_assets.roots_in_folder(folder)
+        if translated:
+            found[0] = (folder, translated)
+        roots += found
+    return roots
 
 
 def _guard(work: Callable[[Callable[[], bool]], Any]) -> Callable[[Callable[[], bool]], Tuple[bool, Any]]:

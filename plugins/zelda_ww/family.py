@@ -427,7 +427,9 @@ def asset_search_roots(project_dir: str) -> List[Tuple[str, Optional[str]]]:
     roots: List[Tuple[str, Optional[str]]] = []
     sources = [(path.parent / entry).resolve() for entry in config.get("sources", ())]
     gc_translation = (path.parent / config["gc_translation"]).resolve() if config.get("gc_translation") else None
-    for folder in sources[:1]:                                    # the GameCube messages: .../source/files/res/Msg
+    gc_folders = [f for f in sources if gc_archives(f)]           # by content, as scan_family does: the order is free
+    hd_folders = [f for f in sources if f not in gc_folders and hd_files(f)]
+    for folder in gc_folders[:1]:                                 # the GameCube messages: .../source/files/res/Msg
         top = next((p for p in (folder, *folder.parents) if (p / "files").is_dir()), None)
         if top is not None:
             tail = folder.relative_to(top).parts
@@ -435,7 +437,7 @@ def asset_search_roots(project_dir: str) -> List[Tuple[str, Optional[str]]]:
             if gc_translation is not None and gc_translation.parts[len(gc_translation.parts) - len(tail):] == tail:
                 translated = gc_translation.parents[len(tail) - 1] if tail else gc_translation
             roots.append((str(top), str(translated) if translated is not None and translated.is_dir() else None))
-    for folder in sources[1:2]:                                   # the Wii U messages: .../source/Message
+    for folder in hd_folders[:1]:                                 # the Wii U messages: .../source/Message
         top = folder.parent
         translated = top.parent / "translation"
         if top.is_dir():

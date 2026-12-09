@@ -189,19 +189,22 @@ class GameRules(TwilightPrincessRules):
 
     def _is_family_project(self) -> bool:
         """The open project is a Wind Waker family project: its folder has a ``family.json``, or (a member's copy of
-        it, which has none) its source folder holds the "Shared" or "HD only" message folders. Kept per project."""
+        it, which has none) its source folder holds the "Shared" or "HD only" message folders. Only a positive answer
+        is kept per project: ``family.json`` or the folders may not exist yet when the first question comes."""
         manager = getattr(getattr(self, "mw", None), "project_manager", None)
         folder = str(getattr(manager, "project_dir", "") or "")
         source = str((getattr(getattr(manager, "project", None), "metadata", None) or {}).get("source_path") or "")
-        if getattr(self, "_family_seen", (None, None, False))[:2] != (folder, source):
-            from plugins.zelda_ww.family import family_config
-            try:
-                found = family_config(folder) is not None
-            except (OSError, ValueError, KeyError):
-                found = False
-            found = found or bool(source) and any((Path(source) / name).is_dir() for name in (SHARED_FOLDER, HD_ONLY_FOLDER))
-            self._family_seen = (folder, source, found)
-        return self._family_seen[2]
+        if getattr(self, "_family_seen", (None, None))[:2] == (folder, source):
+            return True
+        from plugins.zelda_ww.family import family_config
+        try:
+            found = family_config(folder) is not None
+        except (OSError, ValueError, KeyError):
+            found = False
+        found = found or bool(source) and any((Path(source) / name).is_dir() for name in (SHARED_FOLDER, HD_ONLY_FOLDER))
+        if found:
+            self._family_seen = (folder, source)
+        return found
 
     def includes_source_file(self, rel_path: str) -> bool:
         """A family project's blocks are its message folders; the game's fonts and textures copied beside them

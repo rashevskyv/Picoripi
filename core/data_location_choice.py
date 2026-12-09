@@ -46,10 +46,22 @@ def is_inside(path: Path, folder: Path) -> bool:
         return False
 
 
+def is_link(path: object) -> bool:
+    """A symbolic link or a junction: a copy or a package must not follow it."""
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
 def copy_file_missing(src_file: Path, dst_file: Path) -> bool:
-    """Copy one file through a temporary name and a rename. ``False`` (nothing written) when ``dst_file`` exists."""
+    """Copy one file through a temporary name (``<name>.<random>.part``) and a rename. ``False`` (nothing written)
+    when ``dst_file`` exists. An error or a cancel removes the temporary file; only a killed process leaves it."""
     if dst_file.exists():
         return False
+    copy_file_over(src_file, dst_file)
+    return True
+
+
+def copy_file_over(src_file: Path, dst_file: Path) -> None:
+    """Copy one file through a temporary name and a rename; an existing ``dst_file`` is replaced whole or kept."""
     dst_file.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=str(dst_file.parent), prefix=dst_file.name + ".", suffix=".part")
     os.close(handle)
@@ -62,7 +74,6 @@ def copy_file_missing(src_file: Path, dst_file: Path) -> bool:
         except OSError:
             pass
         raise
-    return True
 
 
 def copy_missing(

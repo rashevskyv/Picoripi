@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QDialog
 from components.collab_repo import session
 from components.companion.strings_sync import StringConflictDialog, apply_phone_edits
 from core.collab.repo import merge, store
-from core.collab.repo.rows import build_index, take_snapshot
+from core.collab.repo.rows import BlockNames, build_index, take_snapshot
 from core.i18n import tr
 from utils.logging_utils import log_error
 
@@ -129,7 +129,7 @@ def get_changes(mw: Any) -> None:
                           tr("Reading the shared translation…"))
 
 
-def _decide(mw: Any, snapshot: Any, names: List[Tuple[str, str]], ctx: session.Context, plan: merge.GetPlan,
+def _decide(mw: Any, snapshot: Any, names: BlockNames, ctx: session.Context, plan: merge.GetPlan,
             old_base: store.Base) -> None:
     chosen = set()
     if plan.conflicts:
@@ -138,7 +138,7 @@ def _decide(mw: Any, snapshot: Any, names: List[Tuple[str, str]], ctx: session.C
             intro=tr("These rows changed in the shared translation and in this project. Choose the text to keep for "
                      "each row. Cancel changes nothing."),
             keep_label=tr("Keep my text:"), take_label=tr("Take the shared text:"),
-            row_labels={c.key: f"{names[c.block][1]} · {c.string + 1}" for c in plan.conflicts})
+            row_labels={c.key: f"{names.labels[c.block]} · {c.string + 1}" for c in plan.conflicts})
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return                                # nothing taken, base.json untouched
         chosen = dialog.phone_keys()
@@ -151,13 +151,13 @@ def _decide(mw: Any, snapshot: Any, names: List[Tuple[str, str]], ctx: session.C
         session.notify(mw, tr("The shared texts could not be applied: {error}").format(error=exc), True)
         return
     base = merge.base_after_get(result, old_base, [(names[b][0], names[b][1], s) for b, s, _t, _o in skipped])
-    save_then(mw, lambda: _write_base(mw, ctx, plan, applied_result(plan, result, skipped), base, len(skipped)),
+    save_then(mw, lambda: _write_base(mw, ctx, plan, applied_result(plan, result, skipped), base, len(skipped), names),
               tr("The project could not be saved, so the new base (base.json) was not written. "
                  "Get Changes offers the same texts again."))
 
 
 def _write_base(mw: Any, ctx: session.Context, plan: merge.GetPlan, result: merge.GetResult, base: store.Base,
-                skipped: int) -> None:
+                skipped: int, names: BlockNames) -> None:
     guard = session.WriteGuard()
 
     def work(cancelled):
@@ -166,14 +166,15 @@ def _write_base(mw: Any, ctx: session.Context, plan: merge.GetPlan, result: merg
 
     def done(_value: Any) -> None:
         text = merge.get_message(plan, result) + (" " + get_skipped_message(skipped) if skipped else "")
-        session.notify(mw, text, detail=rejected_details(plan))
+        session.notify(mw, text, detail=rejected_details(plan, names))
 
     session.run_repo_call(mw, work, done, tr("Saving the new base…"), guard)
 
 
-def rejected_details(plan: merge.GetPlan) -> str:
+def rejected_details(plan: merge.GetPlan, names: BlockNames) -> str:
     """One line per row the owner rejected: block name · row number — reason (at most ``LISTED``)."""
-    lines = [f"{r.key[1]} · {r.key[2] + 1} — {r.reason or tr('no reason given')}" for r in plan.rejected[:LISTED]]
+    lines = [f"{names.label(r.key[0], r.key[1])} · {r.key[2] + 1} — {r.reason or tr('no reason given')}"
+             for r in plan.rejected[:LISTED]]
     if len(plan.rejected) > LISTED:
         lines.append(tr("and {count} more").format(count=len(plan.rejected) - LISTED))
     return "\n".join(lines)

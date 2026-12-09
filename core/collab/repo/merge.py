@@ -149,6 +149,7 @@ class ReviewItem:
     status: str                                      # "clean" or "conflict"
     approved_by: List[str]
     text_hash: str
+    label: str = ""                                  # the block name the user sees (the key holds an ordinal)
 
 
 @dataclass
@@ -189,7 +190,8 @@ def classify_inbox(snapshot: RowsSnapshot, index: RowIndex, inboxes: Inboxes,
                 change.login, change.key, b, s, change.src, effective(change.base, original),
                 effective(mine, original), effective(proposal, original),
                 "clean" if mine == change.base else "conflict",
-                approved.get((change.login.lower(), change.key, digest), []), digest))
+                approved.get((change.login.lower(), change.key, digest), []), digest,
+                index.label(change.key[0], change.key[1])))
     return out
 
 
@@ -235,16 +237,34 @@ def plan_publish(snapshot: RowsSnapshot, index: RowIndex, role: str, members: Li
     return PublishPlan(collab, members, main, reviews, Base(revision, store.main_values(main)))
 
 
-def nothing_to_publish(plan: PublishPlan, repo: Any, decisions: Decisions,
+def _same_collab(plan: PublishPlan, stored: Dict[str, Any]) -> bool:
+    """``collab.json`` as the plan would write it, without the revision (a Publish raises it), equals the stored one."""
+    def shown(collab: Dict[str, Any]) -> Tuple[Any, ...]:
+        return (tuple(collab["project"].get(k, "") for k in ("id", "name", "plugin")),
+                collab["source_fingerprint"], collab["repos"])
+    return shown(plan.collab) == shown(stored)
+
+
+def nothing_to_publish(plan: PublishPlan, repo: Any, project_dir: Any, decisions: Decisions,
                        cancelled: Callable[[], bool] = never) -> bool:
-    """Publishing ``plan`` would write nothing new: the texts, the member list and the reviews equal the repo
-    folder's, and the owner made no decision since the last Publish."""
+    """Publishing ``plan`` would write nothing new: ``main/`` (texts and original-text hashes), ``collab.json``,
+    the member list and the reviews equal the repo folder's, the owner's local base is the one Publish would
+    write, and the owner made no decision since the last Publish. A repo file that cannot be read is something
+    to publish: Publish rewrites it."""
     if decisions.approvals or any(decisions.rejected.values()):
         return False
-    same_members = sorted((m.login.lower(), m.role) for m in plan.members) == sorted(
-        (m.login.lower(), m.role) for m in store.read_members(repo))
-    return (same_members and plan.base.files == store.main_values(store.read_main(repo, cancelled))
-            and plan.reviews == store.read_reviews(repo))
+    try:
+        stored = store.read_collab(repo)
+        base = store.read_base(project_dir)
+        same_members = sorted((m.login.lower(), m.role) for m in plan.members) == sorted(
+            (m.login.lower(), m.role) for m in store.read_members(repo))
+        return (same_members and _same_collab(plan, stored) and plan.main == store.read_main(repo, cancelled)
+                and plan.reviews == store.read_reviews(repo)
+                and base.revision == stored["revision"] and base.files == plan.base.files)
+    except Cancelled:
+        raise
+    except RepoError:
+        return False
 
 
 def write_publish(repo: Any, project_dir: Any, plan: PublishPlan) -> None:

@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.collab.repo import store
 from core.collab.repo.rows import _DEVICE_NAMES, Cancelled, RepoError, never
+from core.data_location_choice import is_link
 from core.glossary import series
 from core.i18n import tr
 from core.project_manager import ProjectManager
@@ -36,7 +37,8 @@ MAX_BYTES = 4 * 1024 ** 3
 MAX_ENTRIES = 200_000
 TOP_FILES = ("manifest.json", "settings.json", "base.json")
 TOP_DIRS = ("source", "translation", "fonts", "textures", "glossary")
-_SKIP_FILES = ("project_settings.json", "issues_cache.json", "*.uiproj", "*.bak*", ".*")
+# "*.part": the temporary name of a copy (``core.data_location_choice.copy_file_missing``) that was killed half-way.
+_SKIP_FILES = ("project_settings.json", "issues_cache.json", "*.uiproj", "*.bak*", ".*", "*.part")
 _SKIP_DIRS = ("collab", ".*")
 _SUPERSCRIPTS = str.maketrans("¹²³", "123")      # Windows treats COM¹ as COM1
 _PLUGIN = re.compile(r"[A-Za-z0-9_]+")
@@ -161,8 +163,7 @@ def allowed_settings(settings: Mapping[str, Any]) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ export
 
-def _is_link(path: Any) -> bool:
-    return os.path.islink(path) or os.path.isjunction(path)
+_is_link = is_link
 
 
 def _skipped(name: str, patterns: Sequence[str]) -> bool:
@@ -230,6 +231,18 @@ def _entries(project: Any, project_dir: Path, settings: Mapping[str, Any]) -> Li
     return out
 
 
+def _check_limits(texts: Mapping[str, str], entries: Sequence[Tuple[str, Path]]) -> None:
+    """The caps ``import_package`` applies: refuse a package no member could import."""
+    try:
+        size = sum(len(t.encode("utf-8")) for t in texts.values()) + sum(file.stat().st_size for _n, file in entries)
+    except OSError as exc:
+        raise RepoError(tr("A file of the package cannot be read: {error}").format(error=exc)) from None
+    if len(texts) + len(entries) > MAX_ENTRIES or size > MAX_BYTES:
+        raise RepoError(tr("The package would be too large for members to import ({count} files, {size} GB). "
+                           "Take big files out of the source, translation or fonts folders.").format(
+            count=len(texts) + len(entries), size=f"{size / 1024 ** 3:.1f}"))
+
+
 def export_package(target: Any, project: Any, project_dir: Any, collab: Mapping[str, Any], base: store.Base,
                    cancelled: Callable[[], bool] = never) -> Path:
     """Write the access package to ``target`` (a ``.zip``), atomically; nothing is left behind on an error or cancel.
@@ -248,13 +261,15 @@ def export_package(target: Any, project: Any, project_dir: Any, collab: Mapping[
                 "created": datetime.now().isoformat(timespec="seconds")}
     parts = {"manifest.json": manifest, "settings.json": {"format": FORMAT, **allowed_settings(settings)},
              "base.json": {"format": FORMAT, "revision": base.revision, "files": base.files}}
+    texts = {name: json.dumps(data, ensure_ascii=False, indent=1) for name, data in parts.items()}
+    _check_limits(texts, entries)
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=str(target.parent), prefix=target.name + ".", suffix=".tmp")
     os.close(handle)
     try:
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
-            for name, data in parts.items():
-                archive.writestr(name, json.dumps(data, ensure_ascii=False, indent=1))
+            for name, text in texts.items():
+                archive.writestr(name, text)
             for name, file in entries:
                 if cancelled():
                     raise Cancelled(tr("Export cancelled."))

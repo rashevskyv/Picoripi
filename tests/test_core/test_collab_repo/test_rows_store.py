@@ -4,11 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.collab.repo import merge, store
+from core.collab.repo import store
 from core.collab.repo.rows import (RepoError, block_names_of, build_index, duplicate_blocks, sanitize_login, src_hash,
                                    text_value, value_at)
 from core.project_models import Block, Project
-from .helpers import EXTRA, MEMBERS, MESSAGE, ROM, Person, publish, send
+from .helpers import MEMBERS, MESSAGE, ROM, Person, publish
 
 
 def _window(directory_mode, files, data, block_names=None):
@@ -25,26 +25,38 @@ def test_file_mode_keys_do_not_hold_the_file_name():
     rows = [["Hello", "Bye"]]
     a = _window(False, [("Zelda.z64", "Zelda")], rows, {"0": "Zelda"})
     b = _window(False, [("my copy (1).z64", "my copy (1)")], rows, {"0": "my copy (1)"})
-    assert block_names_of(a) == block_names_of(b) == [("single_file", "block")]
+    assert block_names_of(a) == block_names_of(b) == [("single_file", "0000")]
     assert build_index(block_names_of(a), rows).fingerprint() == build_index(block_names_of(b), rows).fingerprint()
-    # parts: a plugin's own names stay, the fallback "<stem> (Part n)" loses the stem
+    # the parts of one file: one key each, whatever the names are
     parts = [["a"], ["b"], ["c"]]
     named = _window(False, [("x.z64", "x")] * 3, parts, {"0": "Code", "1": "x (Part 2)", "2": "x (Part 3)"})
     other = _window(False, [("y.z64", "y")] * 3, parts, {"0": "Code", "1": "y (Part 2)", "2": "y (Part 3)"})
     assert block_names_of(named) == block_names_of(other) == [
-        ("single_file", "Code"), ("single_file", "block (Part 2)"), ("single_file", "block (Part 3)")]
+        ("single_file", "0000"), ("single_file", "0001"), ("single_file", "0002")]
+    assert block_names_of(named).labels == ["Code", "x (Part 2)", "x (Part 3)"]
 
 
-def test_directory_mode_keys_stay_as_they_were():
-    win = _window(True, [("Shared/message.msbt", "message"), ("rom", "rom")], [["a"], ["b"]],
-                  {"0": "message", "1": "rom"})
-    assert block_names_of(win) == [("Shared/message.msbt", "message"), ("rom", "rom")]
+def test_directory_mode_keys_count_the_blocks_of_each_file():
+    win = _window(True, [("Shared/message.msbt", "message"), ("Shared/message.msbt", "extra"), ("rom", "rom")],
+                  [["a"], ["b"], ["c"]], {"0": "message", "1": "extra", "2": "rom"})
+    assert block_names_of(win) == [("Shared/message.msbt", "0000"), ("Shared/message.msbt", "0001"), ("rom", "0000")]
+
+
+def test_a_rename_changes_no_key_and_no_fingerprint():
+    rows = [["a"], ["b"]]
+    files = [("Shared/message.msbt", "message"), ("Shared/message.msbt", "extra")]
+    before = _window(True, files, rows, {"0": "message", "1": "extra"})
+    renamed = _window(True, files, rows, {"0": "message", "1": "Menu texts"})
+    renamed.project_manager.project.blocks[1].name = "Menu texts"
+    assert block_names_of(before) == block_names_of(renamed)
+    assert build_index(block_names_of(before), rows).fingerprint() == build_index(block_names_of(renamed), rows).fingerprint()
+    index = build_index(block_names_of(renamed), rows)
+    assert index.label("Shared/message.msbt", "0001") == "Menu texts"      # the label follows the rename
 
 
 def test_two_blocks_with_one_key_are_refused():
-    win = _window(False, [("a.z64", "a"), ("b.z64", "b")], [["x"], ["y"]], {"0": "a", "1": "b"})
-    with pytest.raises(RepoError, match="same file and name"):      # both become single_file / block
-        build_index(block_names_of(win), win.data_store.data)
+    with pytest.raises(RepoError, match="same file and name"):
+        build_index([("single_file", "0000"), ("single_file", "0000")], [["x"], ["y"]])
 
 
 def test_hash_fingerprint_and_null_rule(tmp_path):
@@ -73,22 +85,11 @@ def test_duplicate_blocks_are_named_and_refused():
         build_index(names, [[], [], []])
 
 
-def test_renamed_block_never_misapplies(tmp_path):
-    owner, member = Person(tmp_path, "owner"), Person(tmp_path, "member")
-    repo = tmp_path / "repo"
-    owner.set(EXTRA, 0, "Один")
+def test_main_file_is_readable_json_with_ordered_blocks(tmp_path):
+    owner, repo = Person(tmp_path, "owner"), tmp_path / "repo"
     publish(owner, repo)
-    member.names[1] = (EXTRA[0], "renamed")         # the user renamed Block.name locally
-    with pytest.raises(RepoError):                  # the fingerprint covers block names: Get is refused
-        merge.plan_get(member.snap(), member.index(), store.read_collab(repo), store.read_main(repo),
-                       store.Base(), [])
-    collab = dict(store.read_collab(repo), source_fingerprint=member.index().fingerprint())
-    plan = merge.plan_get(member.snap(), member.index(), collab, store.read_main(repo), store.Base(), [])
-    assert plan.take == [] and plan.conflicts == [] and plan.unknown == 2    # rows unknown, nothing applied
-    member.set((EXTRA[0], "renamed"), 1, "Два")
-    send(member, repo)                              # its change names a block the owner does not have
-    inboxes = store.read_inboxes(repo, MEMBERS, owner.index())
-    assert inboxes.changes == [] and "not in this project" in inboxes.skipped[0].reason
+    blocks = json.loads((repo / "main" / "Shared" / "message.msbt.json").read_text("utf-8"))["blocks"]
+    assert list(blocks) == ["message", "extra"] and blocks["extra"][1]["src"] == src_hash("Two")
 
 
 def test_files_round_trip_and_other_format_is_refused(tmp_path):

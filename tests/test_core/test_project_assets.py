@@ -1,7 +1,11 @@
 """A project holds its game's fonts and textures: check, collect, the family hook, the package round trip."""
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from core import project_assets as assets
 from core.collab.repo import package, store
@@ -107,6 +111,8 @@ def test_collect_takes_a_file_found_outside_from_where_it_is(tmp_path):
     report = assets.collect(entries, meta, [])
     assert (Path(meta["source_path"]) / "fontres.arc").read_bytes() == b"outside" and report.copied == ["fontres.arc"]
     assert assets.check(FONTS[:1], [], meta)[0].status == "inside" and report.missing == []
+    # source and translation folders are siblings: "../fontres.arc" reaches the file itself, which is no translated copy
+    assert not (Path(meta["translation_path"]) / "fontres.arc").exists()
 
 
 def test_collect_reports_what_it_could_not_find_and_stops_on_cancel(tmp_path):
@@ -203,6 +209,81 @@ def test_collecting_into_a_family_project_gives_every_descriptor_a_file_and_adds
     assert "Notes" not in report.missing
     manager.sync_project_files(plugin=rules)
     assert sorted(b.source_file for b in manager.project.blocks) == before
+
+
+def test_the_family_roots_do_not_depend_on_the_order_of_the_sources(tmp_path):
+    fam = family_layout(tmp_path)
+    expected = GameRules().get_asset_search_roots(str(fam))
+    config = json.loads((tmp_path / "family.json").read_text(encoding="utf-8"))
+    config["sources"].reverse()                       # the Wii U folder first
+    (tmp_path / "family.json").write_text(json.dumps(config), encoding="utf-8")
+    assert len(expected) == 2 and GameRules().get_asset_search_roots(str(fam)) == expected
+
+
+def test_a_negative_family_answer_is_not_kept_before_family_json_exists(tmp_path):
+    fam = tmp_path / "fam"
+    rules = GameRules(holder(fam, fam / "source"))
+    assert rules.includes_source_file("sys/main.dol")          # no family yet: any file may be text
+    family_layout(tmp_path)
+    assert not rules.includes_source_file("sys/main.dol") and not rules.includes_source_file("files/opening.bnr")
+    assert rules.includes_source_file("Shared/a.msbt")
+
+
+def _junction(link: Path, target: Path) -> None:
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junctions")
+def test_collect_does_not_follow_links_under_a_search_root(tmp_path):
+    meta = project(tmp_path)
+    secret = tmp_path / "secret"
+    put(secret / "CKing.bffnt", b"private")
+    root = tmp_path / "game"
+    (root / "source").mkdir(parents=True)
+    _junction(root / "source" / "Font", secret)             # the game folder reaches the file through a link
+    report = assets.collect(assets.check(FONTS[1:], [], meta), meta, [(str(root / "source"), None)])
+    assert report.missing == ["Dialogue font"] and not (Path(meta["source_path"]) / "Font").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junctions")
+def test_a_linked_folder_inside_the_project_has_its_own_status(tmp_path):
+    meta = project(tmp_path)
+    put(tmp_path / "elsewhere" / "CKing.bffnt")
+    _junction(Path(meta["source_path"]) / "Font", tmp_path / "elsewhere")
+    entry = assets.check(FONTS[1:], [], meta)[0]
+    assert entry.status == "linked" and "Dialogue font" in assets.missing_text([entry])
+    assert assets.collect([entry], meta, []).missing == ["Dialogue font"]
+
+
+def test_a_project_copy_that_went_stale_is_found_and_replaced(tmp_path):
+    roots = game_trees(tmp_path)
+    meta = project(tmp_path)
+    assets.collect(assets.check(FONTS, TEXTURES, meta), meta, roots)
+    source, translation = Path(meta["source_path"]), Path(meta["translation_path"])
+    assert statuses(assets.check(FONTS, TEXTURES, meta, search_roots=roots))["Message font"] == "inside"
+    put(Path(roots[0][0]) / "files" / "res" / "Msg" / "fontres.arc", b"orig-font-v2")        # the owner edits the game folder
+    put(Path(roots[0][1]) / "files" / "res" / "Msg" / "fontres.arc", b"ua-font-v2")
+    entries = assets.check(FONTS, TEXTURES, meta, search_roots=roots)
+    assert statuses(entries)["Message font"] == "differs" and statuses(entries)["Dialogue font"] == "inside"
+    assert assets.missing_text(entries) == "" and (source / "files/res/Msg/fontres.arc").read_bytes() == b"orig-font"
+    assert assets.collect(entries, meta, roots).copied == []                 # collect never overwrites
+
+    report = assets.update_from_roots(entries)
+
+    assert (source / "files/res/Msg/fontres.arc").read_bytes() == b"orig-font-v2"
+    assert (translation / "files/res/Msg/fontres.arc").read_bytes() == b"ua-font-v2"
+    assert report.copied == ["fontres.arc", "fontres.arc"] and not list(tmp_path.rglob("*.part"))
+    assert set(statuses(assets.check(FONTS, TEXTURES, meta, search_roots=roots)).values()) == {"inside"}
+
+
+def test_update_stops_on_cancel_and_leaves_the_old_files(tmp_path):
+    roots = game_trees(tmp_path)
+    meta = project(tmp_path)
+    assets.collect(assets.check(FONTS, TEXTURES, meta), meta, roots)
+    put(Path(roots[1][0]) / "Font" / "CKing.bffnt", b"new-king")
+    entries = assets.check(FONTS, TEXTURES, meta, search_roots=roots)
+    assert assets.update_from_roots(entries, cancelled=lambda: True).stopped
+    assert (Path(meta["source_path"]) / "Font" / "CKing.bffnt").read_bytes() == b"orig-king"
 
 
 # ------------------------------------------------------------------ the package carries them

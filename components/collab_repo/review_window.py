@@ -166,7 +166,7 @@ class ReviewModel(QAbstractTableModel):
 
     def _text(self, item: merge.ReviewItem, column: int) -> str:
         if column == 0:
-            return f"{item.key[1]} · {item.key[2] + 1}"
+            return f"{item.label or item.key[1]} · {item.key[2] + 1}"
         if column == 1:
             return item.login + (" · " + tr("approved by {names}").format(names=", ".join(item.approved_by))
                                  if item.approved_by else "")
@@ -510,7 +510,7 @@ class ReviewWindow(QWidget):
             role = session.file_role(store.read_members(ctx.repo), ctx.login)      # the core refuses a non-owner
             plan = merge.plan_publish(snapshot, index, role, members, old["project"], old,
                                       store.read_reviews(ctx.repo), decisions, cancelled)
-            if merge.nothing_to_publish(plan, ctx.repo, decisions, cancelled):
+            if merge.nothing_to_publish(plan, ctx.repo, ctx.project_dir, decisions, cancelled):
                 return None                              # the repo folder stays as it is: no new revision
             guard.begin_write(cancelled)
             merge.write_publish(ctx.repo, ctx.project_dir, plan)

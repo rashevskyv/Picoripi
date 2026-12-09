@@ -1,9 +1,10 @@
 """Rows of a shared project: row keys, hashes, text values, the source fingerprint, logins and the key index.
 
-A row is named ``(source file, block name, row number)`` -- never by the saved-translation prefix, which
-repeats for the parts of one source file. Block names are the names the data store shows, so every part of a
-multi-part file (an N64 ROM, a container) has its own. In a file-mode project the file part is fixed and the
-file stem is dropped from the block part: the user's file name never enters a key. No Qt here; the one adapter that reads the main window
+A row is named ``(source file, block key, row number)`` -- never by the saved-translation prefix, which
+repeats for the parts of one source file. The block key is the ordinal of the block among the blocks of its
+source file in load order, so every part of a multi-part file (an N64 ROM, a container) has its own and a
+rename of a block changes no key. The name the user sees is a separate label. In a file-mode project the file
+part is fixed: the user's file name never enters a key. No Qt here; the one adapter that reads the main window
 (``take_snapshot``) only copies lists, so it is safe on the GUI thread.
 """
 from __future__ import annotations
@@ -11,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.companion_strings import RowsSnapshot
@@ -86,6 +86,11 @@ class RowIndex:
     names: List[BlockName]
     keys: Dict[Key, Tuple[int, int]]
     src: Dict[Key, str]
+    labels: Optional[BlockNames] = None
+
+    def label(self, file: str, block: str) -> str:
+        """The block name the user sees, for messages (a key holds the ordinal, not the name)."""
+        return self.labels.label(file, block) if self.labels is not None else block
 
     def fingerprint(self) -> str:
         """The sha256 of the sorted lines ``file TAB block TAB row TAB src``."""
@@ -101,7 +106,7 @@ def build_index(names: Sequence[BlockName], data: Sequence[Sequence[Any]],
         shown = ", ".join(f"{file} / {name}" for file, name in dups[:5])
         raise RepoError(tr("This project cannot be shared: these blocks have the same file and name: {blocks}. "
                            "Rename one of each pair.").format(blocks=shown))
-    index = RowIndex(list(names), {}, {})
+    index = RowIndex(list(names), {}, {}, names if isinstance(names, BlockNames) else None)
     for b, (file, name) in enumerate(names):
         if cancelled():
             raise Cancelled(tr("Synchronization cancelled."))
@@ -119,7 +124,8 @@ def prefixes(names: Sequence[BlockName]) -> List[str]:
 def make_snapshot(names: Sequence[BlockName], data: List[List[Any]], edited_file: List[List[Any]],
                   edited: Dict[Tuple[int, int], str]) -> RowsSnapshot:
     """A ``RowsSnapshot`` whose keys are ours (``file::block::row``)."""
-    return RowsSnapshot(data, edited_file, edited, prefixes(names), {str(i): n for i, (_f, n) in enumerate(names)})
+    labels = getattr(names, "labels", None) or [n for _f, n in names]
+    return RowsSnapshot(data, edited_file, edited, prefixes(names), {str(i): n for i, n in enumerate(labels)})
 
 
 def original_at(snapshot: RowsSnapshot, block: int, string: int) -> str:
@@ -133,45 +139,57 @@ def value_at(snapshot: RowsSnapshot, block: int, string: int) -> Optional[str]:
 
 
 FILE_MODE_FILE = "single_file"   # file part of every key of a file-mode project: the user's file name is private
-FILE_MODE_BLOCK = "block"        # block part that replaces the file stem in such a project
 
 
-def _without_stem(name: str, stems: Sequence[str]) -> str:
-    """A file-mode block name with the user's file stem replaced: ``Zelda`` -> ``block``, ``Zelda (Part 2)`` ->
-    ``block (Part 2)``. Names a plugin gives to the parts of a file (``Code``, ``Scene 3``) stay."""
-    for stem in stems:
-        if stem and name == stem:
-            return FILE_MODE_BLOCK
-        if stem and name.startswith(stem + " ("):
-            return FILE_MODE_BLOCK + name[len(stem):]
-    return name
+class BlockNames(List[BlockName]):
+    """The ``(file, block key)`` of every data-store block, plus ``labels``: the name the user sees for each block.
+
+    A label is for words on the screen only. It never enters a key, so a rename changes no key."""
+
+    labels: List[str]
+
+    def __init__(self, keys: Sequence[BlockName] = (), labels: Sequence[str] = ()):
+        super().__init__(keys)
+        self.labels = list(labels)
+
+    def label(self, file: str, block: str) -> str:
+        try:
+            return self.labels[self.index((file, block))]
+        except (ValueError, IndexError):
+            return block
 
 
-def block_names_of(mw: Any) -> List[BlockName]:
-    """``(file part, block part)`` of every data-store block. GUI thread: one pass over the blocks.
+def block_names_of(mw: Any) -> BlockNames:
+    """``(file part, block key)`` of every data-store block, with the display labels. GUI thread: one pass.
 
-    A directory-mode project names a row by its source path and block name. A file-mode project (one ROM or
-    file) must not: the file is named by the user, so its key uses fixed parts and every member gets the same."""
+    The block key is the ordinal (``0000``, ``0001``...) of the block among the data-store blocks of the same
+    source file. The data store holds the blocks in the order the load worker emitted them: project blocks in
+    the order the project sync appended them (the parse order of the file), the parts of one parsed file in
+    their parse order. A rename changes ``Block.name`` and ``block_names`` only, so it moves no ordinal. The
+    source fingerprint covers every key and original text, so two projects that differ in that order are refused.
+
+    A directory-mode project names a row by its source path. A file-mode project (one ROM or file) must not:
+    the file is named by the user, so its file part is fixed and every member gets the same keys."""
     store = mw.data_store
     project = mw.project_manager.project if mw.project_manager and mw.project_manager.project else None
     blocks = project.blocks if project else []
     file_mode = bool(project) and not project.metadata.get("is_directory_mode", True)
     mapping = getattr(mw, "block_to_project_file_map", None) or {}
-    out = []
+    counts: Dict[str, int] = {}
+    keys, labels = [], []
     for i in range(len(store.data or [])):
         p = mapping.get(i)
         project_block = blocks[p] if p is not None and p < len(blocks) else None
-        file = project_block.source_file if project_block else FILE_MODE_FILE
+        file = FILE_MODE_FILE if file_mode or not project_block else str(project_block.source_file).replace("\\", "/")
         fallback = project_block.name if project_block else f"block_{i}"
-        name = str((store.block_names or {}).get(str(i)) or fallback)
-        if file_mode and project_block:
-            stems = (PurePosixPath(str(file).replace("\\", "/")).stem, project_block.name)
-            file, name = FILE_MODE_FILE, _without_stem(name, stems)
-        out.append((str(file).replace("\\", "/"), name))
-    return out
+        labels.append(str((store.block_names or {}).get(str(i)) or fallback))
+        ordinal = counts.get(file, 0)
+        counts[file] = ordinal + 1
+        keys.append((file, f"{ordinal:04d}"))
+    return BlockNames(keys, labels)
 
 
-def take_snapshot(mw: Any) -> Tuple[RowsSnapshot, List[BlockName]]:
+def take_snapshot(mw: Any) -> Tuple[RowsSnapshot, BlockNames]:
     """Copy what a shared-translation operation needs (GUI thread; list copies only)."""
     store = mw.data_store
     data = [list(b) if isinstance(b, list) else [] for b in (store.data or [])]

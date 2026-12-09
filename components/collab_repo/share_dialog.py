@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
@@ -220,7 +220,10 @@ class ShareDialog(QDialog):
         self.copy_button.clicked.connect(self.copy_assets)
         find = QPushButton(tr("Find in Folder…"), self)
         find.clicked.connect(self._find_in_folder)
+        self.update_button = QPushButton(tr("Update from the Game Folders"), self)
+        self.update_button.clicked.connect(self.update_assets)
         asset_buttons.addWidget(self.copy_button)
+        asset_buttons.addWidget(self.update_button)
         asset_buttons.addWidget(find)
         asset_buttons.addStretch()
         layout.addLayout(asset_buttons)
@@ -234,25 +237,45 @@ class ShareDialog(QDialog):
         bottom.addWidget(self.create_button)
         layout.addLayout(bottom)
         self._entries: List[project_assets.Entry] = []
-        self._extra_roots: List[Any] = []            # folders the user picked with "Find in Folder…"
-        self._assets_worker = None
+        self._picked: List[Tuple[str, str]] = []     # (folder, translated folder) the user picked with "Find in Folder…"
+        self._assets_workers: List[Any] = []         # every quiet worker that may still run
+        self._assets_generation = 0                  # an older worker's list never replaces a newer one
         self._fill_from_repo()
         self.refresh_assets()
 
     # ------------------------------------------------------------------ fonts and textures
-    def refresh_assets(self) -> None:
-        """List what the game's fonts and textures are (a quiet worker: it only looks at folders)."""
-        mw, project, project_dir = self._mw, self._project, self._dir
-        self._assets_worker = session.run_in_background(
-            self, lambda _cancelled: session.asset_entries(getattr(mw, "current_game_rules", None), project, project_dir),
-            self._assets_listed)
+    def _start_quiet(self, work: Callable[[Callable[[], bool]], Any], on_result: Callable[[bool, Any], None]) -> None:
+        """Run ``work`` in a quiet worker and keep it, so ``done`` can stop every one that still runs."""
+        worker = session.run_in_background(self, work, on_result)
+        self._assets_workers = [w for w in self._assets_workers if not sip.isdeleted(w) and w.isRunning()]
+        if worker is not None:
+            self._assets_workers.append(worker)
 
-    def _assets_listed(self, ok: bool, value: Any) -> None:
-        if not ok:
+    def _entries_work(self) -> Callable[[Callable[[], bool]], Any]:
+        """Worker: the check of the fonts and textures, with the game folders to compare with."""
+        mw, project, project_dir, picked = self._mw, self._project, self._dir, list(self._picked)
+
+        def work(_cancelled):
+            rules = getattr(mw, "current_game_rules", None)
+            return session.asset_entries(rules, project, project_dir, session.search_roots(rules, project_dir, picked))
+        return work
+
+    def refresh_assets(self) -> None:
+        """List what the game's fonts and textures are (a quiet worker: it only looks at folders and files)."""
+        self._assets_generation += 1
+        generation = self._assets_generation
+        for worker in self._assets_workers:
+            if not sip.isdeleted(worker):
+                worker.requestInterruption()
+        self._start_quiet(self._entries_work(), lambda ok, value: self._assets_listed(ok, value, generation))
+
+    def _assets_listed(self, ok: bool, value: Any, generation: int) -> None:
+        if not ok or generation != self._assets_generation:
             return
         self._entries = value
         words = {project_assets.INSIDE: tr("in the project"), project_assets.OUTSIDE: tr("outside the project"),
-                 project_assets.MISSING: tr("missing")}
+                 project_assets.MISSING: tr("missing"), project_assets.DIFFERS: tr("differs from the game folder"),
+                 project_assets.LINKED: tr("is a link, not a file; copy the file into the project")}
         self.assets.clear()
         for entry in value:
             self.assets.addItem(f"{entry.label} — {words[entry.status]}")
@@ -262,15 +285,38 @@ class ShareDialog(QDialog):
     def copy_assets(self) -> None:
         """Copy the files that are outside the project or missing into it, from the plugin's search roots and the
         folders the user picked. Never overwrites."""
-        mw, project, project_dir, extra = self._mw, self._project, self._dir, list(self._extra_roots)
+        mw, project, project_dir, picked = self._mw, self._project, self._dir, list(self._picked)
 
         def work(cancelled):
             rules = getattr(mw, "current_game_rules", None)
             entries = session.asset_entries(rules, project, project_dir)
-            roots = list(session.search_roots(rules, project_dir)) + extra
+            roots = session.search_roots(rules, project_dir, picked)
             return project_assets.collect(entries, dict(project.metadata), roots, project_dir, cancelled)
 
         session.run_repo_call(mw, work, self._copied, tr("Copying fonts and textures…"))
+
+    def update_assets(self) -> None:
+        """Replace the project's copies that differ from the game folders (one question first)."""
+        session.run_repo_call(self._mw, self._entries_work(), self._ask_update, tr("Comparing with the game folders…"))
+
+    def _ask_update(self, entries: List[project_assets.Entry]) -> None:
+        differing = [e for e in entries if e.status == project_assets.DIFFERS]
+        if not differing:
+            session.notify(self, tr("The project's fonts and textures are the same as in the game folders."))
+            return
+        if not session.confirm(
+                self, tr("{count} fonts or textures differ from the game folders. Replace the project's copies "
+                         "with the game folder files? Edits made to the project's copies will be lost.").format(
+                    count=len(differing))):
+            return
+        session.run_repo_call(
+            self._mw, lambda cancelled: project_assets.update_from_roots(differing, cancelled),
+            self._updated, tr("Updating fonts and textures…"))
+
+    def _updated(self, report: project_assets.Report) -> None:
+        text = tr("Replaced {count} files of the project with the game folder files.").format(count=len(report.copied))
+        session.notify(self, text + (" " + tr("Stopped before the end.") if report.stopped else ""), report.stopped)
+        self.refresh_assets()
 
     def _copied(self, report: project_assets.Report) -> None:
         for key, value in report.settings.items():
@@ -281,7 +327,7 @@ class ShareDialog(QDialog):
         if report.settings:
             saver = getattr(getattr(self._mw, "settings_manager", None), "save_settings", None)
             if callable(saver):
-                saver()
+                self._start_quiet(lambda _cancelled: saver(), lambda _ok, _value: None)     # a disk write: not here
         text = tr("Copied {count} files into the project.").format(count=len(report.copied))
         if report.missing:
             text += " " + tr("Still missing: {names}.").format(names=", ".join(report.missing[:5]))
@@ -298,10 +344,7 @@ class ShareDialog(QDialog):
         self.add_search_folder(folder, translated)
 
     def add_search_folder(self, folder: str, translated: str = "") -> None:
-        roots = project_assets.roots_in_folder(folder)
-        if translated:
-            roots[0] = (folder, translated)
-        self._extra_roots += roots
+        self._picked.append((folder, translated))       # its subfolders are read in the worker
         self.copy_assets()
 
     def _fill_from_repo(self) -> None:
@@ -337,8 +380,9 @@ class ShareDialog(QDialog):
             if self._worker.isRunning():
                 session.set_busy(self._mw, False)          # its result will not come
             safe_shutdown_thread(self._worker, self._worker, timeout_ms=1000)
-        if self._assets_worker is not None and not sip.isdeleted(self._assets_worker):
-            safe_shutdown_thread(self._assets_worker, self._assets_worker, timeout_ms=1000)    # holds no busy flag
+        for worker in self._assets_workers:                    # every one, not only the newest; none holds a busy flag
+            if not sip.isdeleted(worker):
+                safe_shutdown_thread(worker, worker, timeout_ms=1000)
         super().done(result)
 
     def _browse_repo(self) -> None:
@@ -367,12 +411,24 @@ class ShareDialog(QDialog):
         target, _ = QFileDialog.getSaveFileName(self, tr("Create Package…"), "", tr("Access package (*.zip)"))
         if not target:
             return
-        outside = [e for e in self._entries if e.status != project_assets.INSIDE]
-        if outside and not session.confirm(
-                self, tr("{count} fonts or textures of the game are not in the project, so the members will not get "
-                         "them. Create the package anyway?").format(count=len(outside))):
-            return
         spec["target"] = target if target.lower().endswith(".zip") else target + ".zip"
+        # The check of the fonts and textures runs now, in a worker: the list on screen may still be empty.
+        session.run_repo_call(self._mw, self._entries_work(), lambda entries: self._create_after_check(spec, entries),
+                              tr("Checking fonts and textures…"))
+
+    def _create_after_check(self, spec: Dict[str, Any], entries: List[project_assets.Entry]) -> None:
+        """One question for everything that makes the package differ from the game folders, then save and create."""
+        missing = sum(1 for e in entries if e.status in project_assets.NOT_IN_PROJECT)
+        differ = sum(1 for e in entries if e.status == project_assets.DIFFERS)
+        problems = []
+        if missing:
+            problems.append(tr("{count} fonts or textures of the game are not in the project, so the members will "
+                               "not get them.").format(count=missing))
+        if differ:
+            problems.append(tr("{count} fonts or textures of the project differ from the game folders, so the "
+                               "members will get the project's copies.").format(count=differ))
+        if problems and not session.confirm(self, " ".join(problems) + " " + tr("Create the package anyway?")):
+            return
         session.remember_login(spec["login"])
         save_then(self._mw, lambda: self._create(spec),        # the package zips the files on disk
                   tr("The project could not be saved, so the package was not created."))

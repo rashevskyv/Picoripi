@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QDialog, QWidget
 
 from components.collab_repo import join_dialog, menu, review_window, session, share_dialog, sync
 from core.collab.repo import merge, store
-from core.collab.repo.rows import Cancelled, build_index, take_snapshot, text_hash
+from core.collab.repo.rows import BlockNames, Cancelled, build_index, take_snapshot, text_hash
 from core.project_models import Project
 from utils import app_mode, thread_utils
 
@@ -227,7 +227,7 @@ def test_send_writes_the_inbox_and_an_observer_is_refused(world, qtbot):
     sync.send_changes(world.member)
 
     inbox = json.loads((world.repo / "inbox" / "olena.json").read_text(encoding="utf-8"))
-    assert [(c["block"], c["row"], c["text"]) for c in inbox["changes"]] == [("message", 0, "Привіт")]
+    assert [(c["block"], c["row"], c["text"]) for c in inbox["changes"]] == [("0000", 0, "Привіт")]
     assert "Sent 1 changes" in world.said[-1]
 
     watcher = make(qtbot, world.tmp, "watcher", world.repo, "watcher")
@@ -309,7 +309,7 @@ def test_reject_stores_the_reason_and_edit_records_the_original_proposal(world, 
     _select(window, 0)
     window.reject_button.click()
     decisions = store.read_decisions(world.owner.project_dir)
-    assert [(r.key, r.reason) for r in decisions.rejected["olena"]] == [(("Shared/message.msbt", "message", 0), "too rude")]
+    assert [(r.key, r.reason) for r in decisions.rejected["olena"]] == [(("Shared/message.msbt", "0000", 0), "too rude")]
     assert world.owner.data_processor.calls == []
 
     _select(window, 0)
@@ -354,7 +354,7 @@ def test_publish_writes_main_and_bumps_the_revision(world, qtbot):
     window.publish_button.click()
 
     assert store.read_collab(world.repo)["revision"] == 2
-    assert store.read_main(world.repo)["Shared/message.msbt"]["message"][0][1] == "Привіт"
+    assert store.read_main(world.repo)["Shared/message.msbt"]["0000"][0][1] == "Привіт"
     assert "Published revision 2" in world.said[-1]
 
 
@@ -419,7 +419,7 @@ def test_share_creates_the_repo_at_revision_one_and_a_package(qtbot, tmp_path, s
 
     assert store.read_collab(repo)["revision"] == 1 and store.read_collab(repo)["repos"]["patch_gc"] == "github.com/x/patch-gc"
     assert [(m.login, m.role) for m in store.read_members(repo)] == [("boss", "owner"), ("olena", "translator")]
-    assert store.read_main(repo)["Shared/message.msbt"]["message"][0][1] == "Привіт"
+    assert store.read_main(repo)["Shared/message.msbt"]["0000"][0][1] == "Привіт"
     assert "published revision 1" in said[-1] and target.is_file()
     with zipfile.ZipFile(target) as z:
         assert "manifest.json" in z.namelist() and "Secret original" not in z.read("base.json").decode("utf-8")
@@ -616,7 +616,7 @@ def test_a_row_that_changed_after_the_snapshot_is_left_alone_by_get(world):
     assert world.member.data_processor.calls == []
     assert "1 rows were changed in your project while Get ran" in world.said[-1] and "reload" not in world.said[-1]
     base = store.read_base(world.member.project_dir)
-    assert base.revision == 2 and base.value(("Shared/message.msbt", "message", 0)) is None   # the old base value
+    assert base.revision == 2 and base.value(("Shared/message.msbt", "0000", 0)) is None   # the old base value
 
 
 def test_accept_leaves_a_row_that_changed_and_reloads(world, qtbot):
@@ -738,7 +738,7 @@ def test_a_cancel_after_the_first_write_still_reports_the_result(qtbot, said, mo
 
 def test_the_get_message_lists_the_rejected_rows_with_their_reasons(world):
     world.member.edit(NAMES[0], 0, "Погано")
-    key = ("Shared/message.msbt", "message", 0)
+    key = ("Shared/message.msbt", "0000", 0)
     rejected = store.Decisions(rejected={"olena": [store.Rejection(key, text_hash("Погано", "Hello"), "too rude")]})
     core_publish(world.owner, world.repo, decisions=rejected)
 
@@ -750,7 +750,7 @@ def test_the_get_message_lists_the_rejected_rows_with_their_reasons(world):
 def test_the_rejected_list_is_capped():
     rows = [store.Rejection(("f", "b", i), "0" * 16, "r") for i in range(25)]
 
-    lines = sync.rejected_details(SimpleNamespace(rejected=rows)).split("\n")
+    lines = sync.rejected_details(SimpleNamespace(rejected=rows), BlockNames()).split("\n")
 
     assert len(lines) == 21 and lines[0] == "b · 1 — r" and lines[-1] == "and 5 more"
 
@@ -850,7 +850,7 @@ def test_get_send_and_publish_run_off_the_gui_thread(world, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: any("Published revision 3" in m for m in world.said), timeout=8000)
 
     assert all(thread != gui for thread in threads.values()) and set(threads) == {"plan_get", "build_inbox", "write_publish"}
-    assert store.read_main(world.repo)["Shared/message.msbt"]["message"][1][1] == "Нове"
+    assert store.read_main(world.repo)["Shared/message.msbt"]["0000"][1][1] == "Нове"
     qtbot.waitUntil(lambda: not thread_utils._running, timeout=8000)
 
 
@@ -1065,7 +1065,7 @@ def test_a_project_ahead_of_the_repo_folder_asks_before_publishing(world, qtbot,
     _create(qtbot, world.owner, world.repo, monkeypatch, "two.zip")
     assert store.read_collab(world.repo)["revision"] == 2 and (world.tmp / "two.zip").is_file()
     assert "Published revision 2." in world.said[-1]
-    assert store.read_main(world.repo)["Shared/message.msbt"]["message"][0][1] == "Привіт"
+    assert store.read_main(world.repo)["Shared/message.msbt"]["0000"][0][1] == "Привіт"
 
     asked.clear()
     _create(qtbot, world.owner, world.repo, monkeypatch, "three.zip")       # clean now: no question
@@ -1228,3 +1228,34 @@ def test_share_lists_the_game_files_copies_them_in_and_the_member_is_told_what_i
     join.target.setText(str(tmp_path / "joined"))
     join.join()
     assert "not in the project" in said[-1]            # the real plugin's fonts are not in this fake project
+
+
+def test_create_checks_the_files_itself_and_update_replaces_a_stale_copy(qtbot, tmp_path, said, monkeypatch):
+    game = tmp_path / "game"
+    (game / "Font").mkdir(parents=True)
+    (game / "Font" / "a.bffnt").write_bytes(b"font-1")
+    owner = Window(tmp_path / "owner")
+    qtbot.addWidget(owner)
+    owner.current_game_rules = _AssetRules(game)
+    target = tmp_path / "pkg.zip"
+    dialog = _share(owner, tmp_path / "repo", target)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(share_dialog.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    dialog.copy_assets()
+    mine = tmp_path / "owner" / "src" / "Font" / "a.bffnt"
+    (game / "Font" / "a.bffnt").write_bytes(b"font-2")             # the owner went on editing the game folder
+    dialog._entries = []                                           # the list on screen is not ready: Create must not rely on it
+    asked = []
+    monkeypatch.setattr(session, "confirm", lambda parent, text: asked.append(text) or False)
+
+    dialog.create()
+
+    assert len(asked) == 1 and "1 fonts or textures of the project differ" in asked[0] and not target.exists()
+    dialog.update_assets()
+    assert "Edits made to the project's copies will be lost" in asked[-1] and mine.read_bytes() == b"font-1"
+    monkeypatch.setattr(session, "confirm", lambda parent, text: True)
+
+    dialog.update_assets()
+
+    assert mine.read_bytes() == b"font-2" and "Replaced 1 files" in said[-1]
+    assert dialog.assets.item(0).text() == "Dialogue font — in the project"

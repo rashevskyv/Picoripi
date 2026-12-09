@@ -47,7 +47,7 @@ Open the project and choose **Tools → Shared Translation → Share Project…*
 | Repo folder | The folder that stands in for the repository. Empty, or one you shared before. |
 | Translation repository, Patch repository 1, Patch repository 2 | Addresses of the future repositories. Free text; stored in `collab.json`. |
 | Members | One row per person: **Login** and **Role**. The first row is you, the owner. **Add member**, **Remove member**. |
-| Fonts and textures | One line per font or texture of the game: **in the project**, **outside the project** or **missing**. **Copy into the Project** copies the files that are not in the project into its source folder. **Find in Folder…** takes a folder where you keep the game's files (and, if you have one, a folder with the translated copies) and copies from there. |
+| Fonts and textures | One line per font or texture of the game: **in the project**, **outside the project**, **missing**, **differs from the game folder** or **is a link, not a file**. **Copy into the Project** copies the files that are not in the project into its source folder. **Update from the Game Folders** replaces the project's copies that differ from the game folders. **Find in Folder…** takes a folder where you keep the game's files (and, if you have one, a folder with the translated copies) and copies from there. |
 
 Press **Create Package…** and choose a `.zip` name. Picoripi saves the project first; if the save fails, nothing is
 written. Then it checks the repo folder. The folder must be empty (or missing), or already be a repo folder of this
@@ -69,9 +69,18 @@ Textures tools find nothing. So the package holds only what is inside the projec
 first. Picoripi copies each file to the same relative path the plugin looks for, in the source folder, and the translated
 copy to the same path in the translation folder. It never overwrites a file, and it does not read the archives. The
 plugin names where the game's files are (a Wind Waker family project: the GameCube and Wii U folders next to
-`family.json`). If the list still shows **missing**, use **Find in Folder…**. Creating the package with files that are
-not inside asks once and names how many. The copied files are not translation texts and add no blocks.
-The fonts folders of the project settings are copied to `fonts/dir` and `fonts/orig` in the project folder.
+`family.json`). If the list still shows **missing**, use **Find in Folder…**. Picoripi never follows a link or a
+junction in the game folders; a file behind one stays **missing**. A file in the project that is a link shows **is a
+link, not a file**: copy the real file into the project, because a package does not carry links.
+The project keeps its own copy of each file. If you go on editing the files in the game folders, the project's copy
+becomes old and the members get the old font. The list then shows **differs from the game folder**. Press **Update
+from the Game Folders**: Picoripi asks once, then replaces those files (and their translated copies) in the project.
+Edits you made to the project's copies are lost.
+Creating the package with files that are not inside, or that differ, asks one question and names both numbers. The
+check runs when you press the button, so it does not depend on the list on the screen. The copied files are not
+translation texts and add no blocks. The fonts folders of the project settings are copied to `fonts/dir` and
+`fonts/orig` in the project folder. Picoripi refuses a package that no member could import: too many files or more than
+4 GB.
 
 **The package is private. Never publish it.** Give it only to your members. It holds the original text, because the
 member needs it to translate.
@@ -88,7 +97,9 @@ The repo folder never holds original text. A row you have not translated is stor
 original.
 
 Your file names stay private. In a project that is one ROM or one file (not a folder), every row is named by a fixed
-file part and a fixed block part, so two people with the same game under different file names get the same rows.
+file part and the number of its block, so two people with the same game under different file names get the same rows.
+A row is named by its source file, the number of its block in that file, and its row number. The name of a block
+is only a label on the screen. You can rename a block without changing any row.
 Repo folders and packages from an earlier build (format 1) are refused with one message; share the project again.
 
 ## Owner: review and publish
@@ -150,7 +161,7 @@ skipped because they are not in your project. It also says how many of your chan
 how many were **rejected**, and it lists each rejected row with the owner's reason. A rejected text stays in your
 project; change it and Send again.
 
-Get is refused when the game text of your project differs from the shared one (a different dump, a renamed block).
+Get is refused when the game text of your project differs from the shared one (a different dump).
 Ask the owner for a new package.
 
 ## Roles
@@ -189,7 +200,6 @@ new project folder. Use the same member login in both places.
 - The repo folder has to be reachable by hand. There is no GitHub sign-in, no web page and no automatic sync yet.
 - Comments, votes and glossary proposals are not part of shared translation yet. Rooms still have comments.
 - Two people on an N64 project need ROM files with the same name; otherwise Get is refused.
-- If you rename a block, Get is refused until you restore the name.
 - Fonts and text textures outside the project's source folder travel only in an extra folder you add in Share.
 - The glossary is copied into the member's project when the package is made. Later glossary changes do not follow.
 - The list of rejections only grows. A moderator's approvals are sent again with every Send.

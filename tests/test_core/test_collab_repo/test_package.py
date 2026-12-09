@@ -196,6 +196,29 @@ def test_secret_and_local_files_are_skipped_by_name_everywhere(tmp_path):
     assert not [n for n in names if n.startswith("source/Shared/") and n != "source/Shared/message.msbt"]
 
 
+def test_a_killed_copy_leaves_no_part_file_in_the_package(tmp_path):
+    owner = Owner(tmp_path)
+    (owner.source / "Shared" / "message.msbt.k3x9ab_q.part").write_text("half", encoding="utf-8")
+    (owner.translation / "Shared" / "fontres.arc.p0q8zz_1.part").write_text("half", encoding="utf-8")
+    names = owner.names(tmp_path / "p.zip")
+    assert "source/Shared/message.msbt" in names and not [n for n in names if n.endswith(".part")]
+
+
+def test_export_refuses_a_package_no_member_could_import(tmp_path, monkeypatch):
+    owner = Owner(tmp_path)
+    monkeypatch.setattr(package, "MAX_ENTRIES", 5)         # three JSON parts plus two files is the limit
+    with pytest.raises(RepoError, match="too large for members"):
+        owner.export(tmp_path / "many.zip")
+    assert not (tmp_path / "many.zip").exists()
+    monkeypatch.setattr(package, "MAX_ENTRIES", 200_000)
+    monkeypatch.setattr(package, "MAX_BYTES", 10)
+    with pytest.raises(RepoError, match="too large for members"):
+        owner.export(tmp_path / "big.zip")
+    assert not list(tmp_path.glob("*.zip*"))
+    monkeypatch.setattr(package, "MAX_BYTES", 4 * 1024 ** 3)
+    assert owner.export(tmp_path / "ok.zip").is_file()
+
+
 def _junction(link: Path, target: Path) -> None:
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
 
