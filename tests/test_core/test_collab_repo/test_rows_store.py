@@ -1,12 +1,50 @@
 """Keys, hashes, the null rule, logins, the file formats and the trust boundary of the inbox."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from core.collab.repo import merge, store
-from core.collab.repo.rows import (RepoError, build_index, duplicate_blocks, sanitize_login, src_hash, text_value,
-                                   value_at)
+from core.collab.repo.rows import (RepoError, block_names_of, build_index, duplicate_blocks, sanitize_login, src_hash,
+                                   text_value, value_at)
+from core.project_models import Block, Project
 from .helpers import EXTRA, MEMBERS, MESSAGE, ROM, Person, publish, send
+
+
+def _window(directory_mode, files, data, block_names=None):
+    """The parts of a main window that ``block_names_of`` reads, around a real project: ``files`` is a list of
+    ``(source file, block name)``, one project block each."""
+    project = Project(metadata={"is_directory_mode": directory_mode},
+                      blocks=[Block(name=name, source_file=file) for file, name in files])
+    return SimpleNamespace(data_store=SimpleNamespace(data=data, block_names=block_names or {}),
+                           project_manager=SimpleNamespace(project=project),
+                           block_to_project_file_map={i: i for i in range(len(files))})
+
+
+def test_file_mode_keys_do_not_hold_the_file_name():
+    rows = [["Hello", "Bye"]]
+    a = _window(False, [("Zelda.z64", "Zelda")], rows, {"0": "Zelda"})
+    b = _window(False, [("my copy (1).z64", "my copy (1)")], rows, {"0": "my copy (1)"})
+    assert block_names_of(a) == block_names_of(b) == [("single_file", "block")]
+    assert build_index(block_names_of(a), rows).fingerprint() == build_index(block_names_of(b), rows).fingerprint()
+    # parts: a plugin's own names stay, the fallback "<stem> (Part n)" loses the stem
+    parts = [["a"], ["b"], ["c"]]
+    named = _window(False, [("x.z64", "x")] * 3, parts, {"0": "Code", "1": "x (Part 2)", "2": "x (Part 3)"})
+    other = _window(False, [("y.z64", "y")] * 3, parts, {"0": "Code", "1": "y (Part 2)", "2": "y (Part 3)"})
+    assert block_names_of(named) == block_names_of(other) == [
+        ("single_file", "Code"), ("single_file", "block (Part 2)"), ("single_file", "block (Part 3)")]
+
+
+def test_directory_mode_keys_stay_as_they_were():
+    win = _window(True, [("Shared/message.msbt", "message"), ("rom", "rom")], [["a"], ["b"]],
+                  {"0": "message", "1": "rom"})
+    assert block_names_of(win) == [("Shared/message.msbt", "message"), ("rom", "rom")]
+
+
+def test_two_blocks_with_one_key_are_refused():
+    win = _window(False, [("a.z64", "a"), ("b.z64", "b")], [["x"], ["y"]], {"0": "a", "1": "b"})
+    with pytest.raises(RepoError, match="same file and name"):      # both become single_file / block
+        build_index(block_names_of(win), win.data_store.data)
 
 
 def test_hash_fingerprint_and_null_rule(tmp_path):
@@ -64,8 +102,8 @@ def test_files_round_trip_and_other_format_is_refused(tmp_path):
     for name, read in (("collab.json", store.read_collab), ("members.json", store.read_members)):
         path = repo / name
         data = json.loads(path.read_text("utf-8"))
-        path.write_text(json.dumps({**data, "format": 2}), "utf-8")
-        with pytest.raises(RepoError, match="format 2"):
+        path.write_text(json.dumps({**data, "format": 1}), "utf-8")
+        with pytest.raises(RepoError, match="format 1"):
             read(repo)
     main = repo / "main" / "rom.z64.json"
     main.write_text(json.dumps({"format": 9, "file": "rom.z64", "blocks": {}}), "utf-8")
@@ -102,7 +140,7 @@ def test_atomic_writes_leave_no_temporary_files(tmp_path):
 
 
 def _inbox(repo, login, **fields):
-    data = {"format": 1, "login": login, "revision": 1, "changes": [], "approvals": []}
+    data = {"format": 2, "login": login, "revision": 1, "changes": [], "approvals": []}
     data.update(fields)
     (repo / "inbox").mkdir(parents=True, exist_ok=True)
     (repo / "inbox" / f"{login}.json").write_text(json.dumps(data), "utf-8")
@@ -120,7 +158,7 @@ def test_inbox_trust_boundary(tmp_path):
     _inbox(repo, "ghost", changes=[_change()])                    # not a member
     _inbox(repo, "watcher", changes=[_change()])                                    # an observer
     (repo / "inbox" / "taras.json").write_text(json.dumps(
-        {"format": 1, "login": "olena", "changes": []}), "utf-8")                  # file name != login
+        {"format": 2, "login": "olena", "changes": []}), "utf-8")                  # file name != login
     (repo / "inbox" / "boss.json").write_text("{not json", "utf-8")
     result = store.read_inboxes(repo, MEMBERS, owner.index())
     assert [(c.login, c.key, c.text) for c in result.changes] == [("olena", (MESSAGE[0], "message", 0), "Привіт")]
@@ -147,7 +185,7 @@ def test_inbox_row_checks(tmp_path):
 def test_inbox_with_a_wrong_structure_or_format_is_skipped_whole(tmp_path):
     repo, owner = tmp_path / "repo", Person(tmp_path, "owner")
     _inbox(repo, "olena", changes="nope")
-    _inbox(repo, "taras", format=2, changes=[_change()])
+    _inbox(repo, "taras", format=1, changes=[_change()])
     result = store.read_inboxes(repo, MEMBERS, owner.index())
     assert result.changes == [] and len(result.skipped) == 2
 

@@ -1,7 +1,7 @@
 All notable changes to the **Picoripi** project will be documented in this file.
 
 ## [Unreleased]
-- Shared Translation (Tools → Shared Translation): the owner shares a project through a repo folder and a private access package (**Share Project…**); a member joins (**Join a Translation…**), translates, and uses **Send My Changes** and **Get Changes** (three-way merge with a conflict window); the owner goes through the proposals in **To Review…** (Accept, Reject…, Edit…, moderator approval) and presses Publish. No live host; rooms are unchanged. Wiki page 14.
+- Shared Translation (Tools → Shared Translation): the owner shares a project through a repo folder and a private access package (**Share Project…**); a member joins (**Join a Translation…**), translates, and uses **Send My Changes** and **Get Changes** (three-way merge with a conflict window); the owner goes through the proposals in **To Review…** (Accept, Reject…, Edit…, moderator approval) and presses Publish. No live host; rooms are unchanged. A file-mode project (one ROM) names rows by fixed parts, never by the user's file name; the repo and package format is 2 and older ones are refused. Wiki page 14.
 
 ## [0.3.180] - 2026-12-08
 - AI Translation settings: new **Anthropic** provider (default endpoint, editable model list, Claude Sonnet 5.5) and a **New Preset** button; the Default preset is now recognised with a translated interface.

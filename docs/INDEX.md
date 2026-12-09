@@ -23,7 +23,7 @@ Read the row, then open only the document you need.
 | `docs/wiki/11_AI_Translation.md` (+uk) | Providers, prompts, chunks, run memory, translation memory | 6.2k | current | handlers/translation, core/translation |
 | `docs/wiki/12_Picoripi_Companion.md` (+uk) | Companion server, glossary sync and translation rows on the phone | 3.1k | current | core/companion_sync.py, core/companion_strings.py, components/companion/, companion/ |
 | `docs/wiki/13_Working_Together.md` (+uk) | Rooms, roles, claims, comments | 3.0k | current | core/collab |
-| `docs/wiki/14_Shared_Translation.md` (+uk) | Shared translation through a repository folder: share, join, get, send, review, publish | 2.3k | current | core/collab/repo/, components/collab_repo/ |
+| `docs/wiki/14_Shared_Translation.md` (+uk) | Shared translation through a repository folder: share, join, get, send, review, publish | 2.9k | current | core/collab/repo/, components/collab_repo/ |
 | `docs/wiki/1_User_Guide_and_Workflow_Pipeline.md` (+uk) | Main window, menus, filters, settings tabs, shortcuts | 11.6k | current | ui/, components/, dialogs/ |
 | `docs/wiki/2_API_Reference.md` (+uk) | Which Python file implements which control | 0.8k | current | module map |
 | `docs/wiki/3_Plugin_Developer_Guide.md` (+uk) | The one plugin guide: files, hooks, capabilities, tests | 15.2k | current | plugins/ |

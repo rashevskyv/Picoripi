@@ -50,12 +50,12 @@ def test_a_lone_surrogate_is_refused(tmp_path):
     good = dict(bad, row=1, src=src_hash(SENTINEL), text="Ок")
     (repo / "inbox").mkdir()
     (repo / "inbox" / "olena.json").write_text(json.dumps(
-        {"format": 1, "login": "olena", "changes": [bad, good, dict(good, file="\ud800")]}), "utf-8")
+        {"format": 2, "login": "olena", "changes": [bad, good, dict(good, file="\ud800")]}), "utf-8")
     result = store.read_inboxes(repo, MEMBERS, owner.index())
     assert [c.text for c in result.changes] == ["Ок"]
     assert [s.reason for s in result.skipped] == ["the change has the wrong structure"] * 2
     main = repo / "main" / "rom.z64.json"
-    main.write_text(json.dumps({"format": 1, "file": "rom.z64", "blocks": {"b": [{"src": src_hash("x"), "text": "\ud800"}]}}))
+    main.write_text(json.dumps({"format": 2, "file": "rom.z64", "blocks": {"b": [{"src": src_hash("x"), "text": "\ud800"}]}}))
     with pytest.raises(RepoError):
         store.read_main(repo)
 
@@ -94,11 +94,11 @@ def test_inbox_file_name_must_be_an_ascii_login_and_unique_per_member(tmp_path):
     kelvin = "\u212aate"                                  # lower-cases to "kate"
     assert kelvin.lower() == "kate"
     (repo / "inbox" / f"{kelvin}.json").write_text(json.dumps(
-        {"format": 1, "login": "kate", "changes": [change]}), "utf-8")
+        {"format": 2, "login": "kate", "changes": [change]}), "utf-8")
     result = store.read_inboxes(repo, members, owner.index())
     assert result.changes == [] and "not a member" in result.skipped[0].reason
     path = repo / "inbox" / "olena.json"                  # the same member twice (case-sensitive file systems)
-    path.write_text(json.dumps({"format": 1, "login": "olena", "changes": [change]}), "utf-8")
+    path.write_text(json.dumps({"format": 2, "login": "olena", "changes": [change]}), "utf-8")
     out, done = store.Inboxes(), set()
     by_login = {m.login.lower(): m for m in members}
     store._read_inbox(path, by_login, owner.index(), out, done)
@@ -169,7 +169,7 @@ def test_unknown_roles_and_members_without_a_login(tmp_path):
             merge.plan_publish(owner.snap(), owner.index(), role, MEMBERS, PROJECT, None, {}, store.Decisions())
     path = repo / "members.json"
     for members in ([{"role": "owner"}], [{"login": None, "role": "owner"}], [{"login": "a", "role": "reviewer"}]):
-        path.write_text(json.dumps({"format": 1, "members": members}), "utf-8")
+        path.write_text(json.dumps({"format": 2, "members": members}), "utf-8")
         with pytest.raises(RepoError):
             store.read_members(repo)
 

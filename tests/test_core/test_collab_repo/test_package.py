@@ -69,12 +69,12 @@ def repo_with_collab(root: Path, fingerprint: str = FINGERPRINT) -> Path:
 
 def raw_archive(path: Path, names=("source/a.txt",), manifest=None, settings=None) -> Path:
     """A valid package plus ``names``; tests change one thing so a refusal has one possible reason."""
-    base = {"format": 1, "project": {"name": "n", "plugin": "zelda_tww"}, "source_fingerprint": FINGERPRINT,
+    base = {"format": 2, "project": {"name": "n", "plugin": "zelda_tww"}, "source_fingerprint": FINGERPRINT,
             "revision": 1}
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("manifest.json", json.dumps({**base, **(manifest or {})}))
-        z.writestr("settings.json", json.dumps({"format": 1, **(settings or {})}))
-        z.writestr("base.json", json.dumps({"format": 1, "revision": 1, "files": {}}))
+        z.writestr("settings.json", json.dumps({"format": 2, **(settings or {})}))
+        z.writestr("base.json", json.dumps({"format": 2, "revision": 1, "files": {}}))
         for name in names:
             z.writestr(name, "x")
     return path
@@ -297,7 +297,7 @@ def test_symlink_entry_is_refused(tmp_path):
 
 
 def test_wrong_format_and_missing_manifest(tmp_path):
-    refused(tmp_path, raw_archive(tmp_path / "w.zip", manifest={"format": 2}), "another format", "t1")
+    refused(tmp_path, raw_archive(tmp_path / "w.zip", manifest={"format": 1}), "another format", "t1")
     none = tmp_path / "n.zip"
     with zipfile.ZipFile(none, "w") as z:
         z.writestr("source/a.txt", "x")

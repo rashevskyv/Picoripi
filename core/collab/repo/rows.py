@@ -2,7 +2,8 @@
 
 A row is named ``(source file, block name, row number)`` -- never by the saved-translation prefix, which
 repeats for the parts of one source file. Block names are the names the data store shows, so every part of a
-multi-part file (an N64 ROM, a container) has its own. No Qt here; the one adapter that reads the main window
+multi-part file (an N64 ROM, a container) has its own. In a file-mode project the file part is fixed and the
+file stem is dropped from the block part: the user's file name never enters a key. No Qt here; the one adapter that reads the main window
 (``take_snapshot``) only copies lists, so it is safe on the GUI thread.
 """
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.companion_strings import RowsSnapshot
@@ -130,18 +132,42 @@ def value_at(snapshot: RowsSnapshot, block: int, string: int) -> Optional[str]:
     return text_value(snapshot.current(block, string) or "", original_at(snapshot, block, string))
 
 
+FILE_MODE_FILE = "single_file"   # file part of every key of a file-mode project: the user's file name is private
+FILE_MODE_BLOCK = "block"        # block part that replaces the file stem in such a project
+
+
+def _without_stem(name: str, stems: Sequence[str]) -> str:
+    """A file-mode block name with the user's file stem replaced: ``Zelda`` -> ``block``, ``Zelda (Part 2)`` ->
+    ``block (Part 2)``. Names a plugin gives to the parts of a file (``Code``, ``Scene 3``) stay."""
+    for stem in stems:
+        if stem and name == stem:
+            return FILE_MODE_BLOCK
+        if stem and name.startswith(stem + " ("):
+            return FILE_MODE_BLOCK + name[len(stem):]
+    return name
+
+
 def block_names_of(mw: Any) -> List[BlockName]:
-    """``(source file, block name)`` of every data-store block. GUI thread: one pass over the blocks."""
+    """``(file part, block part)`` of every data-store block. GUI thread: one pass over the blocks.
+
+    A directory-mode project names a row by its source path and block name. A file-mode project (one ROM or
+    file) must not: the file is named by the user, so its key uses fixed parts and every member gets the same."""
     store = mw.data_store
-    blocks = mw.project_manager.project.blocks if mw.project_manager and mw.project_manager.project else []
+    project = mw.project_manager.project if mw.project_manager and mw.project_manager.project else None
+    blocks = project.blocks if project else []
+    file_mode = bool(project) and not project.metadata.get("is_directory_mode", True)
     mapping = getattr(mw, "block_to_project_file_map", None) or {}
     out = []
     for i in range(len(store.data or [])):
         p = mapping.get(i)
         project_block = blocks[p] if p is not None and p < len(blocks) else None
-        file = project_block.source_file if project_block else "single_file"
+        file = project_block.source_file if project_block else FILE_MODE_FILE
         fallback = project_block.name if project_block else f"block_{i}"
-        out.append((str(file).replace("\\", "/"), str((store.block_names or {}).get(str(i)) or fallback)))
+        name = str((store.block_names or {}).get(str(i)) or fallback)
+        if file_mode and project_block:
+            stems = (PurePosixPath(str(file).replace("\\", "/")).stem, project_block.name)
+            file, name = FILE_MODE_FILE, _without_stem(name, stems)
+        out.append((str(file).replace("\\", "/"), name))
     return out
 
 

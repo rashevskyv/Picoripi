@@ -335,6 +335,7 @@ def test_a_moderator_can_only_approve(world, qtbot):
 
     assert window.accept_button.isHidden() and window.reject_button.isHidden()
     assert window.edit_button.isHidden() and window.publish_button.isHidden()
+    assert window.publish_note.isHidden()           # the note belongs to the button the moderator does not have
     assert not window.approve_button.isHidden() and window.tabs.isTabVisible(1) is False
     _select(window, 0)
     window.approve_button.click()
@@ -1135,3 +1136,24 @@ def test_the_problems_column_uses_the_scan_without_changing_the_project(world, q
     qtbot.waitUntil(lambda: "Tag warning" in (window.model.data(index) or ""), timeout=3000)
 
     assert calls == [(0, 0, "Привіт")] and world.owner.data_store.problems_per_subline == {}
+
+
+def test_problem_names_are_translated_like_the_editor_tooltips(world, qtbot):
+    from core import i18n
+
+    class Scan:
+        def analyze_text(self, block, string, text, original):
+            return [{"SHORT"}]
+    world.owner.issue_scan_handler = Scan()
+    world.owner.current_game_rules = SimpleNamespace(get_problem_definitions=lambda: {"SHORT": {"name": "Short Subline"}})
+    world.member.edit(NAMES[0], 0, "Привіт")
+    sync.send_changes(world.member)
+    window = _open(world, qtbot)
+    qtbot.waitUntil(lambda: window.model.rowCount() == 1, timeout=3000)
+    item = window.model.item_at(0)
+    before = i18n.current_language()
+    try:
+        i18n.set_language("uk")
+        assert review_window.problems_for(world.owner, item).startswith("Короткий підрядок")
+    finally:
+        i18n.set_language(before)

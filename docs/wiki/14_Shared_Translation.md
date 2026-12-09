@@ -2,7 +2,7 @@
 status: current
 updated: 2026-12-08
 owns: core/collab/repo/, components/collab_repo/
-tokens: 2.3k
+tokens: 2.9k
 purpose: Shared translation through a repository folder: share, join, get, send, review, publish
 ---
 # Shared Translation
@@ -77,6 +77,10 @@ member needs it to translate.
 
 The repo folder never holds original text. A row you have not translated is stored as empty (`null`), not as the
 original.
+
+Your file names stay private. In a project that is one ROM or one file (not a folder), every row is named by a fixed
+file part and a fixed block part, so two people with the same game under different file names get the same rows.
+Repo folders and packages from an earlier build (format 1) are refused with one message; share the project again.
 
 ## Owner: review and publish
 

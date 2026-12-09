@@ -19,7 +19,7 @@ from core.collab.roles import HOST, MODERATOR, OBSERVER, TRANSLATOR, allowed
 from core.i18n import tr
 from utils.atomic_io import atomic_write_json
 
-FORMAT = 1
+FORMAT = 2      # 2: a file-mode project's keys no longer hold the user's file name; format 1 folders are refused
 MAX_INBOX_BYTES = 20_000_000
 MAX_TEXT = 100_000
 FILE_ROLES = {"owner": HOST, "moderator": MODERATOR, "translator": TRANSLATOR, "observer": OBSERVER}

@@ -57,7 +57,7 @@ def problems_for(mw: Any, item: merge.ReviewItem) -> str:
         names = rules.get_problem_definitions() or {}
         ids = sorted({p for per_line in scan.analyze_text(item.block, item.string, item.proposal, original)
                       for p in per_line})
-        found.extend(str((names.get(p) or {}).get("name") or p) for p in ids)
+        found.extend(tr(str((names.get(p) or {}).get("name") or p)) for p in ids)       # as the editor tooltips do
     elif compare_tags(item.proposal, original)[0] != TAG_STATUS_OK:
         found.append(tr("the tags differ from the original"))
     if not text_fits_place(mw, original, item.proposal, item.block, item.string):
@@ -287,7 +287,8 @@ class ReviewWindow(QWidget):
         for button in (self.accept_button, self.reject_button, self.edit_button, self.approve_button):
             buttons.addWidget(button)
         buttons.addStretch()
-        buttons.addWidget(QLabel(tr("Nothing is published until you press this button."), changes))
+        self.publish_note = QLabel(tr("Nothing is published until you press this button."), changes)
+        buttons.addWidget(self.publish_note)
         buttons.addWidget(self.publish_button)
         box.addLayout(buttons)
         self.tabs.addTab(changes, tr("Changes"))
@@ -327,6 +328,7 @@ class ReviewWindow(QWidget):
         for button in (self.accept_button, self.reject_button, self.edit_button, self.publish_button):
             button.setVisible(owner)
             button.setEnabled(ready)
+        self.publish_note.setVisible(owner)
         self.approve_button.setVisible(self._loaded is not None and not owner)
         self.approve_button.setEnabled(ready)
         self.tabs.setTabVisible(1, owner)

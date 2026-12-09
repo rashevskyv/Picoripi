@@ -1255,7 +1255,8 @@ co-translators without a VPS and without invite tokens. The final target is a pu
 **Decision.** Stage 1 is the same tree in a plain local folder (the "repo folder"); a later GitHub transport only syncs
 a checkout. Rooms stay as they are. Code: `core/collab/repo/` (no Qt: `rows`, `store`, `merge`, `package`) and
 `components/collab_repo/` (Tools → Shared Translation). All files are UTF-8 JSON, written atomically, with
-`"format": 1`; another number is refused, never half-read; unknown fields are ignored.
+`"format": 2`; another number is refused (format 1 had the user's file name in file-mode keys), never half-read;
+unknown fields are ignored. One constant, `store.FORMAT`, covers the repo files and the package.
 
 *Repo folder (public in the end)*
 - `collab.json`: `project {id, name, plugin}` (an allow-list), `source_fingerprint`, `revision` (int, +1 per Publish),
@@ -1280,6 +1281,12 @@ a checkout. Rooms stay as they are. Code: `core/collab/repo/` (no Qt: `rows`, `s
 the data store shows. `SavedTranslationsManager._block_key_prefix` is not used: one project block without `internal_key`
 that parses into several data blocks gives every part the same prefix (`handlers/project_action/load_worker.py`, lines
 189-198). A project where `(source_file, block name)` is not unique cannot be shared; the message names the pairs.
+In a file-mode project (`is_directory_mode` false: one ROM or file) the user's file name must not reach a key, because
+two members name the same ROM differently: the file part is the constant `single_file`, and a block name that is only
+the file stem (`Block.name`, or `<stem> (Part n)` from the loader) becomes `block` / `block (Part n)`; names a plugin
+gives to the parts stay. Directory-mode keys are unchanged. The loader rebuilds `block_names` from the files on every
+open (`session_mixin.py` replaces them after the settings are read), so the carried `block_names` setting is not what
+keeps the keys equal; the fixed rule above is.
 **Source hash** `src` = first 16 hex of sha256 of the exact original text (UTF-8, no normalisation).
 **Text value** is the translation string, or `null` when the row's current text equals the original. An untranslated row
 publishes `text: null`, so the original text never enters the folder; reading `null` means "the local original".

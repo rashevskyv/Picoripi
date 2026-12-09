@@ -31,7 +31,7 @@ from core.project_manager import ProjectManager
 from utils.atomic_io import atomic_write_json
 from utils.constants import plugins_root
 
-FORMAT = 1
+FORMAT = store.FORMAT
 MAX_BYTES = 4 * 1024 ** 3
 MAX_ENTRIES = 200_000
 TOP_FILES = ("manifest.json", "settings.json", "base.json")
