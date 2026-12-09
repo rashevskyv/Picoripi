@@ -46,6 +46,25 @@ def is_inside(path: Path, folder: Path) -> bool:
         return False
 
 
+def copy_file_missing(src_file: Path, dst_file: Path) -> bool:
+    """Copy one file through a temporary name and a rename. ``False`` (nothing written) when ``dst_file`` exists."""
+    if dst_file.exists():
+        return False
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=str(dst_file.parent), prefix=dst_file.name + ".", suffix=".part")
+    os.close(handle)
+    try:
+        shutil.copy2(src_file, temporary)
+        os.replace(temporary, dst_file)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return True
+
+
 def copy_missing(
     source: Path,
     destination: Path,
@@ -68,21 +87,9 @@ def copy_missing(
             src_file = Path(root) / name
             relative = src_file.relative_to(source)
             dst_file = destination / relative
-            if dst_file.exists():
+            if not copy_file_missing(src_file, dst_file):
                 result.skipped.append(relative.as_posix())
                 continue
-            dst_file.parent.mkdir(parents=True, exist_ok=True)
-            handle, temporary = tempfile.mkstemp(dir=str(dst_file.parent), prefix=name + ".", suffix=".part")
-            os.close(handle)
-            try:
-                shutil.copy2(src_file, temporary)
-                os.replace(temporary, dst_file)
-            except BaseException:
-                try:
-                    os.unlink(temporary)
-                except OSError:
-                    pass
-                raise
             result.copied.append(relative.as_posix())
             on_file(relative.as_posix())
     return result

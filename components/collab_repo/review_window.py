@@ -510,13 +510,18 @@ class ReviewWindow(QWidget):
             role = session.file_role(store.read_members(ctx.repo), ctx.login)      # the core refuses a non-owner
             plan = merge.plan_publish(snapshot, index, role, members, old["project"], old,
                                       store.read_reviews(ctx.repo), decisions, cancelled)
+            if merge.nothing_to_publish(plan, ctx.repo, decisions, cancelled):
+                return None                              # the repo folder stays as it is: no new revision
             guard.begin_write(cancelled)
             merge.write_publish(ctx.repo, ctx.project_dir, plan)
             return plan.collab["revision"]
 
         self._start(work, self._published, tr("Publishing…"))
 
-    def _published(self, revision: int) -> None:
+    def _published(self, revision: Optional[int]) -> None:
+        if revision is None:
+            session.notify(self, tr("Nothing new to publish."))
+            return
         session.notify(self, tr("Published revision {revision}.").format(revision=revision))
         self.reload()
 

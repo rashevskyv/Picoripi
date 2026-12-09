@@ -235,6 +235,18 @@ def plan_publish(snapshot: RowsSnapshot, index: RowIndex, role: str, members: Li
     return PublishPlan(collab, members, main, reviews, Base(revision, store.main_values(main)))
 
 
+def nothing_to_publish(plan: PublishPlan, repo: Any, decisions: Decisions,
+                       cancelled: Callable[[], bool] = never) -> bool:
+    """Publishing ``plan`` would write nothing new: the texts, the member list and the reviews equal the repo
+    folder's, and the owner made no decision since the last Publish."""
+    if decisions.approvals or any(decisions.rejected.values()):
+        return False
+    same_members = sorted((m.login.lower(), m.role) for m in plan.members) == sorted(
+        (m.login.lower(), m.role) for m in store.read_members(repo))
+    return (same_members and plan.base.files == store.main_values(store.read_main(repo, cancelled))
+            and plan.reviews == store.read_reviews(repo))
+
+
 def write_publish(repo: Any, project_dir: Any, plan: PublishPlan) -> None:
     """Write the repo folder, then ``base.json``, then clear the local decisions that are now in ``reviews/``.
 

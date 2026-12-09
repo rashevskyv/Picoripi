@@ -112,6 +112,10 @@ HOOK_GROUPS: Tuple[Tuple[str, Tuple[Hook, ...]], ...] = (
              "tilemap), "
              "path, member, params}]. Default: texture_sources.json in the plugin folder.",
              call=(), returns=list),
+        Hook("get_asset_search_roots", "Where the game's own files for the project (project folder given) can be found "
+             "on this computer: [(source_root, translation_root or None)], laid out like the project's source folder. "
+             "The project copies its fonts and textures from there. Default: none.",
+             call=("",), returns=list),
     )),
     ('Problems and autofix', (
         Hook("get_problem_definitions", "Problem id -> {name, color, priority, description}.",

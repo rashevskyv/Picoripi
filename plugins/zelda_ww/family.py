@@ -401,6 +401,48 @@ def family_file_for(project_dir: str) -> Optional[Path]:
     return None
 
 
+def family_config(project_dir: str) -> Optional[Tuple[Path, dict]]:
+    """``(family.json path, its content)`` when ``project_dir`` is the family (HD) project itself, else None."""
+    import json
+    import os
+
+    if not project_dir:
+        return None
+    path = family_file_for(project_dir)
+    if path is None:
+        return None
+    config = json.loads(path.read_text(encoding="utf-8"))
+    own = path.parent / config["family_project"]["dir"]
+    return (path, config) if own.is_dir() and os.path.samefile(own, project_dir) else None
+
+
+def asset_search_roots(project_dir: str) -> List[Tuple[str, Optional[str]]]:
+    """Where the game's own files of a family project lie: the GameCube tree (``files`` and ``sys`` folders) and the
+    Wii U tree (``Font``, ``Layout``, ``Pack``, ``Message``), each with its sibling translation tree when present.
+    Found from the message folders in ``family.json``; only folders that exist."""
+    found = family_config(project_dir)
+    if found is None:
+        return []
+    path, config = found
+    roots: List[Tuple[str, Optional[str]]] = []
+    sources = [(path.parent / entry).resolve() for entry in config.get("sources", ())]
+    gc_translation = (path.parent / config["gc_translation"]).resolve() if config.get("gc_translation") else None
+    for folder in sources[:1]:                                    # the GameCube messages: .../source/files/res/Msg
+        top = next((p for p in (folder, *folder.parents) if (p / "files").is_dir()), None)
+        if top is not None:
+            tail = folder.relative_to(top).parts
+            translated = None                                     # the same tail under the translation folder
+            if gc_translation is not None and gc_translation.parts[len(gc_translation.parts) - len(tail):] == tail:
+                translated = gc_translation.parents[len(tail) - 1] if tail else gc_translation
+            roots.append((str(top), str(translated) if translated is not None and translated.is_dir() else None))
+    for folder in sources[1:2]:                                   # the Wii U messages: .../source/Message
+        top = folder.parent
+        translated = top.parent / "translation"
+        if top.is_dir():
+            roots.append((str(top), str(translated) if translated.is_dir() else None))
+    return roots
+
+
 def sync_after_save(project_dir: str) -> Optional[Dict[str, int]]:
     """After the GameCube or the HD project saved: copy the edit to the other one. None: not a family project."""
     import json

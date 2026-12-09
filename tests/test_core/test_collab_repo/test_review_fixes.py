@@ -243,3 +243,22 @@ def test_two_members_propose_the_same_row(tmp_path):
     send(taras, repo, role="moderator", login="taras")
     only, = review(owner, repo).items
     assert (only.login, only.status, only.base) == ("taras", "conflict", "Alpha")
+
+
+def test_publish_has_nothing_to_write_when_texts_members_and_decisions_are_unchanged(tmp_path):
+    repo = tmp_path / "repo"
+    owner = Person(tmp_path, "owner")
+    publish(owner, repo)
+
+    def plan(person=owner, members=MEMBERS):
+        return merge.plan_publish(person.snap(), person.index(), "owner", members, PROJECT, store.read_collab(repo),
+                                  store.read_reviews(repo), store.Decisions())
+
+    assert merge.nothing_to_publish(plan(), repo, store.Decisions())
+    owner.set(("Shared/message.msbt", "message"), 0, "Привіт")
+    assert not merge.nothing_to_publish(plan(), repo, store.Decisions())
+    publish(owner, repo)
+    assert merge.nothing_to_publish(plan(), repo, store.Decisions())
+    assert not merge.nothing_to_publish(plan(members=MEMBERS[:2]), repo, store.Decisions())
+    decided = store.Decisions(approvals=[store.Approval("olena", ("a", "b", 0), "h")])
+    assert not merge.nothing_to_publish(plan(), repo, decided)

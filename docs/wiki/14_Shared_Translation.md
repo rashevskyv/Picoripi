@@ -1,8 +1,8 @@
 ---
 status: current
-updated: 2026-12-08
-owns: core/collab/repo/, components/collab_repo/
-tokens: 2.9k
+updated: 2026-12-09
+owns: core/collab/repo/, components/collab_repo/, core/project_assets.py
+tokens: 3.3k
 purpose: Shared translation through a repository folder: share, join, get, send, review, publish
 ---
 # Shared Translation
@@ -47,7 +47,7 @@ Open the project and choose **Tools → Shared Translation → Share Project…*
 | Repo folder | The folder that stands in for the repository. Empty, or one you shared before. |
 | Translation repository, Patch repository 1, Patch repository 2 | Addresses of the future repositories. Free text; stored in `collab.json`. |
 | Members | One row per person: **Login** and **Role**. The first row is you, the owner. **Add member**, **Remove member**. |
-| Extra folders with fonts and text textures | **Add folder…**. For fonts and textures that live outside the project's source folder. |
+| Fonts and textures | One line per font or texture of the game: **in the project**, **outside the project** or **missing**. **Copy into the Project** copies the files that are not in the project into its source folder. **Find in Folder…** takes a folder where you keep the game's files (and, if you have one, a folder with the translated copies) and copies from there. |
 
 Press **Create Package…** and choose a `.zip` name. Picoripi saves the project first; if the save fails, nothing is
 written. Then it checks the repo folder. The folder must be empty (or missing), or already be a repo folder of this
@@ -62,7 +62,16 @@ translation folder, and a folder that holds one of them are refused. The check u
 - If nothing changed, nothing is published and the message says so.
 
 The message says what was published. If the package cannot be made after the publish, the message says that the repo
-folder was updated. Extra folders go into the package as `fonts/extra<N>`.
+folder was updated.
+
+A project whose fonts and textures lie outside the project does not work for a member: the preview and the Fonts and
+Textures tools find nothing. So the package holds only what is inside the project. Press **Copy into the Project**
+first. Picoripi copies each file to the same relative path the plugin looks for, in the source folder, and the translated
+copy to the same path in the translation folder. It never overwrites a file, and it does not read the archives. The
+plugin names where the game's files are (a Wind Waker family project: the GameCube and Wii U folders next to
+`family.json`). If the list still shows **missing**, use **Find in Folder…**. Creating the package with files that are
+not inside asks once and names how many. The copied files are not translation texts and add no blocks.
+The fonts folders of the project settings are copied to `fonts/dir` and `fonts/orig` in the project folder.
 
 **The package is private. Never publish it.** Give it only to your members. It holds the original text, because the
 member needs it to translate.
@@ -70,7 +79,7 @@ member needs it to translate.
 | In the package | Not in the package |
 |---|---|
 | The source files and the current translation files | The project file (`.uiproj`) and `project_settings.json` |
-| The fonts and text textures the project points to, and your extra folders | AI keys, providers and external tools |
+| The fonts and text textures that are inside the project, and the fonts folders of the settings | AI keys, providers and external tools |
 | The project glossary and the series glossaries it uses | Absolute paths, bookmarks, history, window state |
 | A short list of display and check settings: tags, width limits, default font, block names | The tag aliases of the plugin (they would change the member's other projects) |
 | The current shared texts, so the member starts equal to you | |
@@ -114,7 +123,8 @@ a row that is not in this project, an original text that differs. Skipped data i
 Accept and Reject change nothing in the repo folder. **Publish** writes the current project texts, the member list and
 your rejections to the repo folder as a new revision, after a question. **Nothing is written to the repo folder until
 you press Publish.** Publish saves the project first. Your rejections and approvals wait in `collab/decisions.json` in the
-project folder until then.
+project folder until then. If the texts, the member list and the reviews equal the repo folder and you made no decision,
+Publish says "Nothing new to publish." and leaves the repo folder as it is.
 
 Only one shared-translation operation runs at a time. While one runs, the menu items and the window buttons are off; a
 second request is refused with a message.
@@ -123,7 +133,8 @@ second request is refused with a message.
 
 1. **Tools → Shared Translation → Join a Translation…** Fill in **Your login** (as the owner wrote it in the member
    list), **Package file**, **Repo folder** and **New project folder** (new or empty), then press **Join**. The project
-   opens like any other.
+   opens like any other. If the game's fonts or textures are not in the new project, the message names how many and
+   the first few (ask the owner to copy them into the project and make a new package).
 2. Translate as usual.
 3. **Send My Changes** saves the project, then writes your changes to your file in the repo folder. It sends every row that differs from the
    shared text you last got, except texts the owner already rejected. The next Send replaces the file. With no changes,

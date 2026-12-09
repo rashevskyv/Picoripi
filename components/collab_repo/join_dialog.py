@@ -6,6 +6,7 @@ normal open-project route, which builds its blocks on first open like any new pr
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from PyQt6.QtWidgets import (
@@ -13,9 +14,28 @@ from PyQt6.QtWidgets import (
 )
 
 from components.collab_repo import session
+from core import project_assets
 from core.collab.repo import package
 from core.collab.repo.rows import RepoError, sanitize_login
 from core.i18n import tr
+from utils.logging_utils import log_warning
+
+
+def missing_assets(imported: package.Imported) -> str:
+    """Worker side: a line naming the game's fonts and textures that the new project lacks (empty: none, or unknown).
+
+    The check never fails the join: a plugin that cannot be loaded here says nothing."""
+    try:
+        from core.project_library.plugin_facts import default_load_rules
+        holder = SimpleNamespace(project_manager=SimpleNamespace(
+            project_dir=str(imported.project_dir), project=SimpleNamespace(metadata=imported.metadata)))
+        rules = default_load_rules(imported.plugin, holder)
+        entries = project_assets.check(rules.get_font_sources(), rules.get_texture_sources(), imported.metadata,
+                                       imported.settings, imported.project_dir)
+    except Exception as exc:
+        log_warning(f"Shared translation: the fonts and textures were not checked: {exc}")
+        return ""
+    return project_assets.missing_text(entries)
 
 
 def _picker(parent: QWidget, choose) -> tuple:
@@ -72,12 +92,16 @@ class JoinDialog(QDialog):
             session.notify(self, str(exc), True)
             return
         package_file, repo, target = (Path(f.text().strip()) for f in (self.package, self.repo, self.target))
-        session.run_repo_call(
-            self._mw, lambda cancelled: package.import_package(package_file, target, repo, login, cancelled),
-            lambda imported: self._joined(imported, login), tr("Importing the package…"))
+        def work(cancelled):
+            imported = package.import_package(package_file, target, repo, login, cancelled)
+            return imported, missing_assets(imported)
 
-    def _joined(self, imported: package.Imported, login: str) -> None:
+        session.run_repo_call(self._mw, work, lambda done: self._joined(*done, login), tr("Importing the package…"))
+
+    def _joined(self, imported: package.Imported, missing: str, login: str) -> None:
         session.remember_login(login)
+        if missing:
+            session.notify(self._mw, tr("The project was created.") + " " + missing, True)
         self.accept()
         opener = getattr(getattr(self._mw, "project_action_handler", None), "_open_recent_project", None)
         if callable(opener):

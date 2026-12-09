@@ -1,4 +1,5 @@
-"""Share Project…: the owner chooses the repo folder, the members and the extra folders, then creates the access package.
+"""Share Project…: the owner chooses the repo folder and the members, checks that the game's fonts and textures are in
+the project (and copies them in), then creates the access package.
 
 Create runs in a worker. A repo folder that is not initialised gets Publish revision 1 first. One that is gets a
 Publish only when the owner changed the member list or the repository addresses; the message says which happened.
@@ -18,6 +19,7 @@ from PyQt6.QtWidgets import (
 
 from components.collab_repo import session
 from components.collab_repo.sync import save_then
+from core import project_assets
 from core.collab.repo import merge, package, store
 from core.collab.repo.rows import RepoError, build_index, sanitize_login, take_snapshot
 from core.i18n import tr
@@ -162,7 +164,7 @@ def write_create(project: Any, project_dir: Path, plan: CreatePlan, cancelled, g
     collab = store.read_collab(repo)
     base = store.Base(collab["revision"], store.main_values(store.read_main(repo, cancelled)))
     try:
-        package.export_package(spec["target"], project, project_dir, collab, base, {"fonts": spec["extra"]}, cancelled)
+        package.export_package(spec["target"], project, project_dir, collab, base, cancelled)
     except RepoError as exc:                     # the repo folder was already written: say what was done
         raise RepoError(tr("{done} The package was not created: {reason}").format(done=done, reason=exc)) from exc
     return tr("{done} The package {name} is ready. Do not publish it.").format(done=done, name=Path(spec["target"]).name)
@@ -209,18 +211,19 @@ class ShareDialog(QDialog):
         buttons.addWidget(remove)
         buttons.addStretch()
         layout.addLayout(buttons)
-        layout.addWidget(QLabel(tr("Extra folders with fonts and text textures"), self))
-        self.extra = QListWidget(self)
-        self.extra.setMaximumHeight(80)
-        layout.addWidget(self.extra)
-        extra_buttons = QHBoxLayout()
-        add_folder, remove_folder = QPushButton(tr("Add folder…"), self), QPushButton(tr("Remove folder"), self)
-        add_folder.clicked.connect(self._add_folder)
-        remove_folder.clicked.connect(lambda: [self.extra.takeItem(self.extra.row(i)) for i in self.extra.selectedItems()])
-        extra_buttons.addWidget(add_folder)
-        extra_buttons.addWidget(remove_folder)
-        extra_buttons.addStretch()
-        layout.addLayout(extra_buttons)
+        layout.addWidget(QLabel(tr("Fonts and textures"), self))
+        self.assets = QListWidget(self)
+        self.assets.setMaximumHeight(110)
+        layout.addWidget(self.assets)
+        asset_buttons = QHBoxLayout()
+        self.copy_button = QPushButton(tr("Copy into the Project"), self)
+        self.copy_button.clicked.connect(self.copy_assets)
+        find = QPushButton(tr("Find in Folder…"), self)
+        find.clicked.connect(self._find_in_folder)
+        asset_buttons.addWidget(self.copy_button)
+        asset_buttons.addWidget(find)
+        asset_buttons.addStretch()
+        layout.addLayout(asset_buttons)
         warning = QLabel(tr("Do not publish this file. API keys never enter the package."), self)
         warning.setStyleSheet("color: #c9a13b;")
         layout.addWidget(warning)
@@ -230,7 +233,76 @@ class ShareDialog(QDialog):
         self.create_button.clicked.connect(self.create)
         bottom.addWidget(self.create_button)
         layout.addLayout(bottom)
+        self._entries: List[project_assets.Entry] = []
+        self._extra_roots: List[Any] = []            # folders the user picked with "Find in Folder…"
+        self._assets_worker = None
         self._fill_from_repo()
+        self.refresh_assets()
+
+    # ------------------------------------------------------------------ fonts and textures
+    def refresh_assets(self) -> None:
+        """List what the game's fonts and textures are (a quiet worker: it only looks at folders)."""
+        mw, project, project_dir = self._mw, self._project, self._dir
+        self._assets_worker = session.run_in_background(
+            self, lambda _cancelled: session.asset_entries(getattr(mw, "current_game_rules", None), project, project_dir),
+            self._assets_listed)
+
+    def _assets_listed(self, ok: bool, value: Any) -> None:
+        if not ok:
+            return
+        self._entries = value
+        words = {project_assets.INSIDE: tr("in the project"), project_assets.OUTSIDE: tr("outside the project"),
+                 project_assets.MISSING: tr("missing")}
+        self.assets.clear()
+        for entry in value:
+            self.assets.addItem(f"{entry.label} — {words[entry.status]}")
+        if not value:
+            self.assets.addItem(tr("This game has no fonts or textures to share."))
+
+    def copy_assets(self) -> None:
+        """Copy the files that are outside the project or missing into it, from the plugin's search roots and the
+        folders the user picked. Never overwrites."""
+        mw, project, project_dir, extra = self._mw, self._project, self._dir, list(self._extra_roots)
+
+        def work(cancelled):
+            rules = getattr(mw, "current_game_rules", None)
+            entries = session.asset_entries(rules, project, project_dir)
+            roots = list(session.search_roots(rules, project_dir)) + extra
+            return project_assets.collect(entries, dict(project.metadata), roots, project_dir, cancelled)
+
+        session.run_repo_call(mw, work, self._copied, tr("Copying fonts and textures…"))
+
+    def _copied(self, report: project_assets.Report) -> None:
+        for key, value in report.settings.items():
+            setattr(self._mw, key, value)
+            settings = self._project.metadata.get("settings")
+            if isinstance(settings, dict):
+                settings[key] = value
+        if report.settings:
+            saver = getattr(getattr(self._mw, "settings_manager", None), "save_settings", None)
+            if callable(saver):
+                saver()
+        text = tr("Copied {count} files into the project.").format(count=len(report.copied))
+        if report.missing:
+            text += " " + tr("Still missing: {names}.").format(names=", ".join(report.missing[:5]))
+        session.notify(self, text, warning=bool(report.missing))
+        self.refresh_assets()
+
+    def _find_in_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, tr("Folder with the game's files"))
+        if not folder:
+            return
+        translated = ""
+        if session.confirm(self, tr("Is there a folder with the translated copies of these files?")):
+            translated = QFileDialog.getExistingDirectory(self, tr("Folder with the translated files"))
+        self.add_search_folder(folder, translated)
+
+    def add_search_folder(self, folder: str, translated: str = "") -> None:
+        roots = project_assets.roots_in_folder(folder)
+        if translated:
+            roots[0] = (folder, translated)
+        self._extra_roots += roots
+        self.copy_assets()
 
     def _fill_from_repo(self) -> None:
         """The members of a repo folder that already exists (else only the owner row)."""
@@ -265,17 +337,14 @@ class ShareDialog(QDialog):
             if self._worker.isRunning():
                 session.set_busy(self._mw, False)          # its result will not come
             safe_shutdown_thread(self._worker, self._worker, timeout_ms=1000)
+        if self._assets_worker is not None and not sip.isdeleted(self._assets_worker):
+            safe_shutdown_thread(self._assets_worker, self._assets_worker, timeout_ms=1000)    # holds no busy flag
         super().done(result)
 
     def _browse_repo(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, tr("Repo folder"), self.repo.text())
         if folder:
             self.repo.setText(folder)
-
-    def _add_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, tr("Folder with fonts or text textures"))
-        if folder:
-            self.extra.addItem(folder)
 
     def _spec(self) -> Dict[str, Any]:
         """The form as a plain dict; a refusal (``RepoError``) names the field."""
@@ -287,8 +356,7 @@ class ShareDialog(QDialog):
         store.check_members(members)
         return {"login": login, "repo": self.repo.text().strip(), "members": members,
                 "repos": {"translation": self.translation_repo.text().strip(), "patch_gc": self.patch_1.text().strip(),
-                          "patch_hd": self.patch_2.text().strip()},
-                "extra": [self.extra.item(i).text() for i in range(self.extra.count())]}
+                          "patch_hd": self.patch_2.text().strip()}}
 
     def create(self) -> None:
         try:
@@ -298,6 +366,11 @@ class ShareDialog(QDialog):
             return
         target, _ = QFileDialog.getSaveFileName(self, tr("Create Package…"), "", tr("Access package (*.zip)"))
         if not target:
+            return
+        outside = [e for e in self._entries if e.status != project_assets.INSIDE]
+        if outside and not session.confirm(
+                self, tr("{count} fonts or textures of the game are not in the project, so the members will not get "
+                         "them. Create the package anyway?").format(count=len(outside))):
             return
         spec["target"] = target if target.lower().endswith(".zip") else target + ".zip"
         session.remember_login(spec["login"])

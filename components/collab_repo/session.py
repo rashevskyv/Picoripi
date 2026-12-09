@@ -16,7 +16,8 @@ from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QMessageBox
 
 from components.companion.background_call import CompanionCallWorker, run_companion_call
-from core.collab.repo import store
+from core import project_assets
+from core.collab.repo import package, store
 from core.collab.repo.rows import Cancelled, RepoError, never, same_login
 from core.i18n import tr
 from utils import app_mode
@@ -139,6 +140,20 @@ def profile_login() -> str:
 def remember_login(login: str) -> None:
     from handlers.collab_handler import save_settings
     save_settings(shared_login=login)
+
+
+def asset_entries(rules: Any, project: Any, project_dir: Path) -> List[Any]:
+    """Worker side: where the game's fonts and textures of ``project`` are (``core.project_assets.check``)."""
+    fonts = rules.get_font_sources() if hasattr(rules, "get_font_sources") else []
+    textures = rules.get_texture_sources() if hasattr(rules, "get_texture_sources") else []
+    return project_assets.check(fonts, textures, dict(project.metadata), package.project_settings(project, project_dir),
+                                project_dir)
+
+
+def search_roots(rules: Any, project_dir: Path) -> List[Any]:
+    """Worker side: the folders where the plugin says the game's own files can be found."""
+    getter = getattr(rules, "get_asset_search_roots", None)
+    return list(getter(str(project_dir))) if callable(getter) else []
 
 
 def _guard(work: Callable[[Callable[[], bool]], Any]) -> Callable[[Callable[[], bool]], Tuple[bool, Any]]:

@@ -1001,6 +1001,16 @@ class BaseGameRules:
         """
         return self._plugin_json_list("texture_sources.json")
 
+    def get_asset_search_roots(self, project_dir: str) -> List[Tuple[str, Optional[str]]]:
+        """Where the game's own files for this project can be found on this computer, for the project to copy its
+        fonts and textures in (``core/project_assets.py``).
+
+        Each entry is ``(source_root, translation_root_or_None)``: a folder laid out like the project's source
+        folder (a candidate ``path`` of ``get_font_sources`` / ``get_texture_sources`` is tried under it), and the
+        folder holding the translated copies of the same files, or ``None``. Only folders that exist. Default: none.
+        """
+        return []
+
     def _plugin_json_list(self, name: str) -> List[Dict[str, Any]]:
         """The list of objects in the JSON file ``name`` next to the plugin's rules, or []."""
         import os

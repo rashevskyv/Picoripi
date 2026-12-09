@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-14
 owns: decisions and their reasons
-tokens: 32.1k
+tokens: 33.6k
 purpose: Why the code is the way it is: one short record per decision
 ---
 # Decisions
@@ -1347,8 +1347,35 @@ original string and look for them in every byte of the package and of the repo f
 - N64 projects: `Block.source_file` is the ROM file name, so two people with differently named ROM files get different
   fingerprints. A stable per-source id is needed later.
 - A local block rename changes the key and the fingerprint; Get is refused until the name is restored.
-- Fonts and text textures outside the project's source folder travel only when the owner adds their folder in Share;
-  they are always unpacked under `fonts/extra<N>` (the "textures" kind of `export_package` has no dialog field).
+  (The load-time name is kept nowhere: `load_worker` builds `block_names` from `Block.name`, which a rename overwrites.
+  A rename-proof key needs that name stored first.)
+
+**Assets inside the project (2026-12-09, owner).** A project whose fonts and text textures lie outside it is broken: the
+member's preview and the Fonts and Textures tools find nothing. So the package carries only what is inside the project,
+and the program puts the files there. The earlier "Extra folders" list (unpacked to `fonts/extra<N>`, which nothing read)
+is removed, with the `extra` argument of `export_package`.
+- `core/project_assets.py` (no Qt). `check` gives one entry per font or texture descriptor (and per non-empty fonts
+  folder setting): `inside` (resolves under the source folder), `outside` (resolves, but not under it: a `../` candidate or
+  an absolute folder) or `missing`. It only globs. `collect` copies whole files, never overwrites, atomically
+  (`data_location_choice.copy_file_missing`), cancellable, and opens no archive.
+- **Layout rule.** A file lands in the source folder at the relative path of a candidate `path` that does not climb out
+  (the path under the search root; a `../` is dropped for a file found outside), so the descriptors resolve without `../`.
+  The translated copy goes to the same relative path under the translation folder. A fonts folder outside the project goes
+  to `<project>/fonts/dir` / `fonts/orig` and the settings are saved with the new value.
+- **Hook** `BaseGameRules.get_asset_search_roots(project_dir) -> [(source_root, translation_root | None)]`: where the
+  game's own files for the project can be found on this computer, laid out like the source folder. Default none. A
+  candidate path is tried under each root; the first root that holds the main file wins. `zelda_tww` implements it for a
+  family project from `family.json` (the folder that holds `files/` above `sources[0]`, with the tail of `gc_translation`
+  removed for its translation root; the parent of `sources[1]` with its sibling `translation` folder).
+- **Family descriptors.** In a family project `zelda_tww` also returns the descriptors of `zelda_ww` (Wii U `bffnt_wiiu` /
+  `bflim`; the format handlers are global). A family project is one with a `family.json`, or (a member's copy, which has
+  none) a source folder with `Shared` or `HD only`. A plain `zelda_tww` project is unchanged.
+- **No new blocks.** In a family project `zelda_tww.includes_source_file` accepts only `Shared/` and `HD only/`, so the
+  copied archives, fonts and layouts are never scanned for text (and never opened).
+- UI: Share lists the entries (in the project / outside / missing), **Copy into the Project**, **Find in Folder…** (an
+  extra search root the user picks); Create Package asks once when entries are not inside. Join names the missing ones.
+  No Project Manager card issue: `read_card` reads only the `.uiproj` and never loads the plugin, and the check needs the
+  plugin's descriptors.
 - The series glossary is copied into the member project at package time and does not follow later changes.
 - `reviews/*` only grows; a moderator's approvals are re-sent with every Send.
 - No live "new / mine" counters in the toolbar. Comments, votes, glossary proposals, the GitHub transport with device

@@ -18,7 +18,7 @@ import shutil
 import stat
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -98,6 +98,9 @@ class Imported:
     project_file: Path          # project.uiproj: open it like any project
     revision: int
     name: str
+    plugin: str = ""
+    metadata: Dict[str, Any] = field(default_factory=dict)      # the new project's metadata and settings, for a check
+    settings: Dict[str, Any] = field(default_factory=dict)
 
 
 # ------------------------------------------------------------------ settings
@@ -215,8 +218,7 @@ def _glossaries(project: Any, project_dir: Path) -> List[Tuple[str, Path]]:
     return out
 
 
-def _entries(project: Any, project_dir: Path, settings: Mapping[str, Any],
-             extra: Mapping[str, Sequence[Any]]) -> List[Tuple[str, Path]]:
+def _entries(project: Any, project_dir: Path, settings: Mapping[str, Any]) -> List[Tuple[str, Path]]:
     meta = project.metadata
     out = _tree("source", meta.get("source_path"), project_dir) + _tree("translation", meta.get("translation_path"), project_dir)
     out += _tree("fonts/dir", settings.get("fonts_dir_path"), project_dir)
@@ -225,25 +227,21 @@ def _entries(project: Any, project_dir: Path, settings: Mapping[str, Any],
     out += _file("fonts/translation_map.json", project_dir / "translation_map.json")
     out += _file("textures/status.json", project_dir / "textures" / "status.json")
     out += _glossaries(project, project_dir)
-    for kind in ("fonts", "textures"):
-        for i, folder in enumerate(extra.get(kind, ())):
-            out += _tree(f"{kind}/extra{i}", folder, project_dir)
     return out
 
 
 def export_package(target: Any, project: Any, project_dir: Any, collab: Mapping[str, Any], base: store.Base,
-                   extra: Optional[Mapping[str, Sequence[Any]]] = None,
                    cancelled: Callable[[], bool] = never) -> Path:
     """Write the access package to ``target`` (a ``.zip``), atomically; nothing is left behind on an error or cancel.
 
-    ``collab`` is what ``store.read_collab`` returns (project, source_fingerprint, revision, repos). ``extra`` names
-    more folders of the project: ``{"fonts": [...], "textures": [...]}``, for assets that no setting points to.
-    A folder that is the project folder or holds it is refused.
+    ``collab`` is what ``store.read_collab`` returns (project, source_fingerprint, revision, repos). The game's fonts
+    and textures go in with the source folder (``core.project_assets`` puts them there). A folder that is the project
+    folder or holds it is refused.
     """
     target = Path(target)
     project_dir = Path(project_dir)
     settings = project_settings(project, project_dir)
-    entries = _entries(project, project_dir, settings, extra or {})     # refuses before anything is written
+    entries = _entries(project, project_dir, settings)     # refuses before anything is written
     manifest = {"format": FORMAT, "project": {k: collab["project"].get(k) for k in ("id", "name", "plugin")},
                 "source_fingerprint": collab["source_fingerprint"], "revision": collab["revision"],
                 "repos": collab["repos"], "is_directory_mode": bool(project.metadata.get("is_directory_mode", True)),
@@ -422,7 +420,8 @@ def _create_project(archive: zipfile.ZipFile, manifest: Dict[str, Any], target: 
     store.write_base(target, store.Base(base.get("revision", 0), base.get("files") or {}))
     store.read_base(target)                      # the shape check of the store
     store.write_config(target, str(repo), login)
-    return Imported(target, Path(manager.project_file_path), manifest["revision"], project["name"])
+    return Imported(target, Path(manager.project_file_path), manifest["revision"], project["name"], project["plugin"],
+                    dict(manager.project.metadata), settings)
 
 
 def import_package(package: Any, target: Any, repo: Any, login: str,

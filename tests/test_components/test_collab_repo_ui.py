@@ -358,6 +358,17 @@ def test_publish_writes_main_and_bumps_the_revision(world, qtbot):
     assert "Published revision 2" in world.said[-1]
 
 
+def test_publish_with_nothing_new_says_so_and_leaves_the_repo_folder_alone(world, qtbot):
+    window = _open(world, qtbot)
+    before = {p: p.read_bytes() for p in world.repo.rglob("*") if p.is_file()}
+
+    window.publish_button.click()
+
+    assert world.said[-1] == "Nothing new to publish."
+    assert store.read_collab(world.repo)["revision"] == 1
+    assert {p: p.read_bytes() for p in world.repo.rglob("*") if p.is_file()} == before
+
+
 def test_the_problems_column_is_filled_in_slices_for_shown_rows(world, qtbot):
     world.member.edit(NAMES[0], 0, "[Red] Привіт")
     sync.send_changes(world.member)
@@ -590,6 +601,7 @@ def test_publish_and_create_package_save_the_project_first_and_stop_when_it_fail
     assert fresh.saver.calls == 1
 
     world.owner.saver.ok = True
+    world.owner.edit(NAMES[0], 0, "Привіт")                  # something to publish
     window.publish_button.click()
     assert store.read_collab(world.repo)["revision"] == 2 and world.owner.saver.calls == 2
 
@@ -1157,3 +1169,62 @@ def test_problem_names_are_translated_like_the_editor_tooltips(world, qtbot):
         assert review_window.problems_for(world.owner, item).startswith("Короткий підрядок")
     finally:
         i18n.set_language(before)
+
+
+# ------------------------------------------------------------------ fonts and textures in the project
+
+class _AssetRules:
+    """What the dialogs ask the plugin: two descriptors and one place where the game's files lie."""
+
+    def __init__(self, game):
+        self.game = game
+
+    def get_font_sources(self):
+        return [{"label": "Dialogue font", "format": "bffnt_wiiu", "path": "Font/a.bffnt"}]
+
+    def get_texture_sources(self):
+        return []
+
+    def get_asset_search_roots(self, project_dir):
+        return [(str(self.game), None)]
+
+
+def test_share_lists_the_game_files_copies_them_in_and_the_member_is_told_what_is_missing(
+        qtbot, tmp_path, said, monkeypatch):
+    game = tmp_path / "game"
+    (game / "Font").mkdir(parents=True)
+    (game / "Font" / "a.bffnt").write_bytes(b"font")
+    owner = Window(tmp_path / "owner")
+    qtbot.addWidget(owner)
+    owner.current_game_rules = _AssetRules(game)
+    repo, target = tmp_path / "repo", tmp_path / "pkg.zip"
+    dialog = _share(owner, repo, target)
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(share_dialog.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    asked = []
+    monkeypatch.setattr(session, "confirm", lambda parent, text: asked.append(text) or False)
+
+    assert dialog.assets.item(0).text() == "Dialogue font — missing"
+    dialog.create()
+    assert "1 fonts or textures" in asked[0] and not target.exists()        # declined: nothing was created
+
+    dialog.copy_assets()
+
+    assert (tmp_path / "owner" / "src" / "Font" / "a.bffnt").read_bytes() == b"font"
+    assert "Copied 1 files" in said[-1]
+    assert dialog.assets.item(0).text() == "Dialogue font — in the project"
+    asked.clear()
+    monkeypatch.setattr(session, "confirm", lambda parent, text: True)
+    dialog.create()
+    with zipfile.ZipFile(target) as z:
+        assert "source/Font/a.bffnt" in z.namelist()
+    member = Window(tmp_path / "member_home")
+    qtbot.addWidget(member)
+    join = join_dialog.JoinDialog(member)
+    qtbot.addWidget(join)
+    join.login.setText("olena")
+    join.package.setText(str(target))
+    join.repo.setText(str(repo))
+    join.target.setText(str(tmp_path / "joined"))
+    join.join()
+    assert "not in the project" in said[-1]            # the real plugin's fonts are not in this fake project

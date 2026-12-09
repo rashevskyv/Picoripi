@@ -132,13 +132,6 @@ def test_string_metadata_keeps_only_check_overrides(tmp_path):
     assert settings["string_metadata"] == {"(0, 1)": {"font_file": "a.bfn", "width": 300}}
 
 
-def test_extra_folders_are_exported(tmp_path):
-    owner = Owner(tmp_path)
-    (tmp_path / "more").mkdir()
-    (tmp_path / "more" / "x.png").write_bytes(b"x")
-    assert "textures/extra0/x.png" in owner.names(tmp_path / "p.zip", extra={"textures": [tmp_path / "more"]})
-
-
 def test_single_file_project(tmp_path):
     owner = Owner(tmp_path)
     one_src, one_tr = tmp_path / "game.json", tmp_path / "game_tr.json"
@@ -172,17 +165,18 @@ def test_leak(tmp_path):
         assert SECRET.encode() not in raw and ABSOLUTE.encode() not in raw, file
 
 
-@pytest.mark.parametrize("folder", ["translation", "source", "extra"])
+@pytest.mark.parametrize("folder", ["translation", "source", "fonts"])
 def test_walked_folder_holding_the_project_folder_is_refused(tmp_path, folder):
     owner = Owner(tmp_path)
-    if folder == "extra":
-        kwargs = {"extra": {"fonts": [owner.dir.parent]}}               # a parent of the project folder
+    if folder == "fonts":                                               # a parent of the project folder
+        settings_file = owner.dir / "project_settings.json"
+        settings = json.loads(settings_file.read_text(encoding="utf-8"))
+        settings_file.write_text(json.dumps({**settings, "fonts_dir_path": str(owner.dir.parent)}), encoding="utf-8")
     else:
         owner.project.metadata[f"{folder}_path"] = str(owner.dir)       # the project folder itself
-        kwargs = {}
     out = tmp_path / "out"
     with pytest.raises(RepoError, match="project folder"):
-        owner.export(out / "pkg.zip", **kwargs)
+        owner.export(out / "pkg.zip")
     assert not out.exists() or list(out.iterdir()) == []
 
 
@@ -413,12 +407,16 @@ def test_a_walk_root_inside_local_state_is_refused_and_a_hidden_root_is_skipped(
     owner = Owner(tmp_path)
     (owner.dir / "collab").mkdir()
     (owner.dir / "collab" / "config.json").write_text(SECRET, encoding="utf-8")
+    settings_file = owner.dir / "project_settings.json"
+    settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    settings_file.write_text(json.dumps({**settings, "fonts_dir_path": str(owner.dir / "collab")}), encoding="utf-8")
     with pytest.raises(RepoError, match="local state"):
-        owner.export(tmp_path / "a.zip", extra={"fonts": [owner.dir / "collab"]})
+        owner.export(tmp_path / "a.zip")
     hidden = tmp_path / ".hidden_fonts"
     hidden.mkdir()
     (hidden / "x.bfn").write_bytes(b"x")
-    assert not [n for n in owner.names(tmp_path / "b.zip", extra={"fonts": [hidden]}) if "extra0" in n]
+    settings_file.write_text(json.dumps({**settings, "fonts_dir_path": str(hidden)}), encoding="utf-8")
+    assert not [n for n in owner.names(tmp_path / "b.zip") if n.startswith("fonts/dir")]
 
 
 def test_a_package_json_is_capped_by_what_is_read_not_by_its_header(tmp_path, monkeypatch):
