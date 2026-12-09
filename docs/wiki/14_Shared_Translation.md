@@ -75,7 +75,9 @@ link, not a file**: copy the real file into the project, because a package does 
 The project keeps its own copy of each file. If you go on editing the files in the game folders, the project's copy
 becomes old and the members get the old font. The list then shows **differs from the game folder**. Press **Update
 from the Game Folders**: Picoripi asks once, then replaces those files (and their translated copies) in the project.
-Edits you made to the project's copies are lost.
+Edits you made to the project's copies are lost. A file that is also a text block of the project (for example the disc
+banner of Wind Waker) is never replaced, so your translation stays. A translated copy behind a link is shown as a link
+and is not written. If one file cannot be replaced, Picoripi goes on with the others and lists the failed files.
 Creating the package with files that are not inside, or that differ, asks one question and names both numbers. The
 check runs when you press the button, so it does not depend on the list on the screen. The copied files are not
 translation texts and add no blocks. The fonts folders of the project settings are copied to `fonts/dir` and
@@ -97,7 +99,8 @@ The repo folder never holds original text. A row you have not translated is stor
 original.
 
 Your file names stay private. In a project that is one ROM or one file (not a folder), every row is named by a fixed
-file part and the number of its block, so two people with the same game under different file names get the same rows.
+file part (the path inside the file, when the file holds inner files) and the number of its block, so two people with the
+same game under different file names get the same rows.
 A row is named by its source file, the number of its block in that file, and its row number. The name of a block
 is only a label on the screen. You can rename a block without changing any row.
 Repo folders and packages from an earlier build (format 1) are refused with one message; share the project again.

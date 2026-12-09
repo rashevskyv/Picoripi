@@ -10,7 +10,7 @@ import pytest
 from core import project_assets as assets
 from core.collab.repo import package, store
 from core.project_manager import ProjectManager
-from core.project_models import Project
+from core.project_models import Block, Project
 from plugins.zelda_tww.rules import GameRules
 
 FONTS = [
@@ -220,13 +220,118 @@ def test_the_family_roots_do_not_depend_on_the_order_of_the_sources(tmp_path):
     assert len(expected) == 2 and GameRules().get_asset_search_roots(str(fam)) == expected
 
 
-def test_a_negative_family_answer_is_not_kept_before_family_json_exists(tmp_path):
+def test_the_family_answer_is_kept_for_one_project_object_and_never_before_one_exists(tmp_path):
     fam = tmp_path / "fam"
-    rules = GameRules(holder(fam, fam / "source"))
+    wizard = holder(fam, fam / "source")
+    wizard.project_manager.project = None                       # the wizard: no project object yet
+    rules = GameRules(wizard)
     assert rules.includes_source_file("sys/main.dol")          # no family yet: any file may be text
     family_layout(tmp_path)
     assert not rules.includes_source_file("sys/main.dol") and not rules.includes_source_file("files/opening.bnr")
     assert rules.includes_source_file("Shared/a.msbt")
+
+    plain = tmp_path / "plain"
+    rules = GameRules(holder(plain, plain / "source"))
+    assert rules.includes_source_file("sys/main.dol")          # a plain project: the "no" is kept, not asked again
+    (plain / "source" / "Shared").mkdir(parents=True)
+    assert rules.includes_source_file("sys/main.dol")
+    rules.mw.project_manager.project = SimpleNamespace(metadata={"source_path": str(plain / "source")})   # a reload
+    assert not rules.includes_source_file("sys/main.dol")
+
+
+def test_the_translation_of_a_text_block_is_never_replaced_from_a_game_folder(tmp_path):
+    """In a plain Wind Waker project ``sys/main.dol`` and ``files/opening.bnr`` are font and texture descriptors and
+    also text blocks (disc error messages, banner texts): the owner's translation must survive an update."""
+    meta = project(tmp_path)
+    source, translation = Path(meta["source_path"]), Path(meta["translation_path"])
+    game = tmp_path / "game"
+    for rel in ("sys/main.dol", "files/opening.bnr"):
+        put(source / rel, b"orig")
+        put(translation / rel, b"my translation")
+        put(game / "source" / rel, b"orig-v2")
+        put(game / "translation" / rel, b"their translation")
+    descriptors = [{"label": "Main", "format": "dol", "path": "sys/main.dol"},
+                   {"label": "Banner", "format": "bnr", "path": "files/opening.bnr"}]
+    roots = [(str(game / "source"), str(game / "translation"))]
+    blocks = [Block(name="Main", source_file="sys/main.dol", translation_file="sys/main.dol"),
+              Block(name="Banner", source_file="files/opening.bnr", translation_file="files/opening.bnr")]
+    protected = assets.project_text_files(blocks, meta)
+
+    assert set(statuses(assets.check(descriptors, [], meta, search_roots=roots)).values()) == {"differs"}   # the old answer
+    entries = assets.check(descriptors, [], meta, search_roots=roots, protected=protected)
+
+    assert set(statuses(entries).values()) == {"inside"}
+    assert assets.update_from_roots(entries).copied == []
+    # an entry that names a project text file anyway (built by hand) is refused by the update itself
+    forced = [assets.Entry("Main", "font", "differs", [], updates=[(game / "translation" / "sys/main.dol",
+                                                                   translation / "sys" / "main.dol")],
+                           protected=protected, bases=(source, translation))]
+    report = assets.update_from_roots(forced)
+    assert report.copied == [] and report.failed == [str(translation / "sys" / "main.dol")]
+    assert (translation / "sys" / "main.dol").read_bytes() == b"my translation"
+    assert (translation / "files" / "opening.bnr").read_bytes() == b"my translation"
+
+
+def test_a_member_of_an_archive_block_protects_the_archive_itself(tmp_path):
+    meta = project(tmp_path)
+    block = Block(name="inner", source_file=".extracted/sources/files/res/Msg/bmgres.arc/message.bmg",
+                  translation_file=".extracted/translation/files/res/Msg/bmgres.arc/message.bmg",
+                  metadata={"archive_rel_path": "files/res/Msg/bmgres.arc"})
+    protected = assets.project_text_files([block], meta)
+    assert assets._key(Path(meta["translation_path"]) / "files/res/Msg/bmgres.arc") in protected
+
+
+def test_an_update_goes_on_after_a_file_that_fails_and_names_it(tmp_path):
+    source = tmp_path / "game"
+    theirs = [put(source / f"{n}.bin", n.encode()) for n in "abc"]
+    mine = [put(tmp_path / "proj" / "a.bin", b"old"), tmp_path / "proj" / "b.bin", put(tmp_path / "proj" / "c.bin", b"old")]
+    mine[1].mkdir(parents=True)                                  # a folder where a file should be: the rename fails
+    entry = assets.Entry("Files", "font", "differs", updates=list(zip(theirs, mine)))
+
+    report = assets.update_from_roots([entry])
+
+    assert report.copied == ["a.bin", "c.bin"] and report.failed == [str(mine[1])] and not report.stopped
+    assert mine[0].read_bytes() == b"a" and mine[2].read_bytes() == b"c" and not list(tmp_path.rglob("*.part"))
+
+
+def test_an_update_stopped_in_the_middle_reports_what_it_did(tmp_path):
+    theirs = [put(tmp_path / "game" / f"{n}.bin", n.encode()) for n in "abc"]
+    mine = [put(tmp_path / "proj" / f"{n}.bin", b"old") for n in "abc"]
+    entry = assets.Entry("Files", "font", "differs", updates=list(zip(theirs, mine)))
+    calls = []
+
+    def cancelled():
+        calls.append(1)
+        return len(calls) > 1                                    # the user cancels while the second file is next
+
+    report = assets.update_from_roots([entry], cancelled)
+
+    assert report.stopped and report.copied == ["a.bin"]
+    assert mine[0].read_bytes() == b"a" and mine[1].read_bytes() == b"old" and mine[2].read_bytes() == b"old"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junctions")
+def test_a_translation_folder_that_is_a_link_is_not_written_through(tmp_path):
+    meta = project(tmp_path)
+    put(Path(meta["source_path"]) / "Font" / "CKing.bffnt", b"orig-king")
+    outside = tmp_path / "outside"
+    put(outside / "CKing.bffnt", b"not mine")
+    _junction(Path(meta["translation_path"]) / "Font", outside)
+    game = tmp_path / "game"
+    put(game / "source" / "Font" / "CKing.bffnt", b"orig-king-v2")
+    put(game / "translation" / "Font" / "CKing.bffnt", b"ua-king-v2")
+    roots = [(str(game / "source"), str(game / "translation"))]
+
+    entry = assets.check(FONTS[1:], [], meta, search_roots=roots)[0]
+
+    assert entry.status == "linked"
+    mine = Path(meta["translation_path"]) / "Font" / "CKing.bffnt"
+    forced = assets.Entry("Font", "font", "differs", updates=[(game / "translation" / "Font" / "CKing.bffnt", mine)],
+                          bases=(Path(meta["source_path"]), Path(meta["translation_path"])))
+    report = assets.update_from_roots([forced])
+    assert report.copied == [] and report.failed == [str(mine)]
+    assert (outside / "CKing.bffnt").read_bytes() == b"not mine"
+    assert (Path(meta["source_path"]) / "Font" / "CKing.bffnt").read_bytes() == b"orig-king"
 
 
 def _junction(link: Path, target: Path) -> None:

@@ -151,12 +151,30 @@ class BlockNames(List[BlockName]):
     def __init__(self, keys: Sequence[BlockName] = (), labels: Sequence[str] = ()):
         super().__init__(keys)
         self.labels = list(labels)
+        self._where: Dict[BlockName, int] = {}
+        for position, key in enumerate(self):
+            self._where.setdefault(key, position)       # the first block with a key, like ``list.index``
 
     def label(self, file: str, block: str) -> str:
-        try:
-            return self.labels[self.index((file, block))]
-        except (ValueError, IndexError):
-            return block
+        position = self._where.get((file, block))
+        return self.labels[position] if position is not None and position < len(self.labels) else block
+
+
+def _file_part(block: Any, file_mode: bool) -> str:
+    """The file part of a block's key. Directory mode: its source path. File mode: the user's file name must not
+    enter a key, so a block that is a member of the container file gets its inner path (``a/b.bmg``), and any
+    other block ``single_file``. The ordinal then counts inside one inner file, not across the whole project."""
+    if block is None:
+        return FILE_MODE_FILE
+    if not file_mode:
+        return str(block.source_file).replace("\\", "/")
+    meta = getattr(block, "metadata", None) or {}
+    container = str(meta.get("archive_rel_path") or "").replace("\\", "/").strip("/")
+    inner = str(meta.get("archive_file_name") or "").replace("\\", "/").strip("/")
+    if not container or not inner:
+        return FILE_MODE_FILE
+    name = container.split("/")[-1]
+    return "/".join(p for p in inner.split("/") if p and p != name) or FILE_MODE_FILE
 
 
 def block_names_of(mw: Any) -> BlockNames:
@@ -180,7 +198,7 @@ def block_names_of(mw: Any) -> BlockNames:
     for i in range(len(store.data or [])):
         p = mapping.get(i)
         project_block = blocks[p] if p is not None and p < len(blocks) else None
-        file = FILE_MODE_FILE if file_mode or not project_block else str(project_block.source_file).replace("\\", "/")
+        file = _file_part(project_block, file_mode)
         fallback = project_block.name if project_block else f"block_{i}"
         labels.append(str((store.block_names or {}).get(str(i)) or fallback))
         ordinal = counts.get(file, 0)

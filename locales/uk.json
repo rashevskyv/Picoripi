@@ -3769,6 +3769,8 @@
   "Updating fonts and textures…": "Оновлення шрифтів і текстур…",
   "Replaced {count} files of the project with the game folder files.": "Замінено файлів проєкту файлами з тек гри: {count}.",
   "Stopped before the end.": "Зупинено до завершення.",
+  "{count} files could not be replaced.": "Не вдалося замінити файлів: {count}.",
+  "The project settings file could not be saved: {error}": "Не вдалося зберегти файл налаштувань проєкту: {error}",
   "A file of the package cannot be read: {error}": "Файл пакета неможливо прочитати: {error}",
   "The package would be too large for members to import ({count} files, {size} GB). Take big files out of the source, translation or fonts folders.": "Пакет був би завеликий для імпорту учасниками (файлів: {count}, {size} ГБ). Приберіть великі файли з теки джерела, перекладу чи шрифтів.",
   "Fonts folder": "Тека шрифтів",

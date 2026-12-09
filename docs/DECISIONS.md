@@ -1290,7 +1290,17 @@ several data blocks gives every part the same prefix (lines 189-198 of the load 
 blocks of a file differently, the original texts under the keys differ and the fingerprint refuses Get and the package.
 A repeated `(source_file, block key)` still cannot be shared. In a file-mode project (`is_directory_mode` false: one ROM
 or file) the user's file name must not reach a key, because two members name the same ROM differently: the file part is
-the constant `single_file` and the ordinals count all its blocks. Directory-mode keys count per source file.
+the constant `single_file` for a plain file. When the file is a container whose inner files become project blocks
+(`metadata.archive_file_name`, source path `.extracted/sources/<file>/<inner>`), the file part is the inner path
+(forward slashes, a segment equal to the container's name cut out), so ordinals count inside one inner file and the
+different order in which an owner (new inner files appended) and a member (container order) hold the blocks changes no
+key. Directory-mode keys count per source file.
+**Fonts and textures from game folders** (`core/project_assets.py`): a file that is the source or translation file of a
+project text block, or the archive of an archive member (`project_text_files`), is never `differs` and never written by
+Update or Copy, and `update_from_roots` refuses such a target itself; the translated copy behind a link below the
+translation folder makes the entry `linked`. Update goes on after an `OSError` on one file and reports the failed ones;
+a Cancel is decided by the same `WriteGuard`. The setting path written by Copy is saved on a worker as the changed keys
+only (`write_project_settings`), never through the main window.
 `main/<file>.json` keeps the blocks in ordinal order.
 **Source hash** `src` = first 16 hex of sha256 of the exact original text (UTF-8, no normalisation).
 **Text value** is the translation string, or `null` when the row's current text equals the original. An untranslated row

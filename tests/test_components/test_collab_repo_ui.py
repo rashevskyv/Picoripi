@@ -1259,3 +1259,52 @@ def test_create_checks_the_files_itself_and_update_replaces_a_stale_copy(qtbot, 
 
     assert mine.read_bytes() == b"font-2" and "Replaced 1 files" in said[-1]
     assert dialog.assets.item(0).text() == "Dialogue font — in the project"
+
+
+def test_update_leaves_the_translation_of_a_text_block_alone(qtbot, tmp_path, said, monkeypatch):
+    """The font descriptor's file is also a text block of the project: Update must not replace it."""
+    game = tmp_path / "game"
+    (game / "Font").mkdir(parents=True)
+    (game / "Font" / "a.bffnt").write_bytes(b"game-bytes")
+    owner = Window(tmp_path / "owner")
+    qtbot.addWidget(owner)
+    owner.current_game_rules = _AssetRules(game)
+    owner.project_manager.project.blocks.append(
+        SimpleNamespace(source_file="Font/a.bffnt", translation_file="Font/a.bffnt", name="Font text"))
+    mine = tmp_path / "owner" / "src" / "Font" / "a.bffnt"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"owner-text")
+    dialog = _share(owner, tmp_path / "repo", tmp_path / "pkg.zip")
+    qtbot.addWidget(dialog)
+    monkeypatch.setattr(session, "confirm", lambda parent, text: True)
+
+    dialog.update_assets()
+
+    assert mine.read_bytes() == b"owner-text" and "same as in the game folders" in said[-1]
+    assert dialog.assets.item(0).text() == "Dialogue font — in the project"
+
+
+def test_the_update_message_names_replaced_failed_and_stopped(qtbot, tmp_path, said):
+    owner = Window(tmp_path / "owner")
+    qtbot.addWidget(owner)
+    dialog = _share(owner, tmp_path / "repo", tmp_path / "pkg.zip")
+    qtbot.addWidget(dialog)
+
+    dialog._updated(share_dialog.project_assets.Report(copied=["a.bin"], failed=["C:/p/b.bin"], stopped=True))
+
+    assert said[-1] == ("Replaced 1 files of the project with the game folder files. "
+                        "1 files could not be replaced. Stopped before the end.")
+    assert said.details[-1] == "C:/p/b.bin"
+
+
+def test_only_the_changed_settings_are_written_and_a_bad_file_is_a_refusal(tmp_path):
+    path = tmp_path / "project_settings.json"
+    path.write_text(json.dumps({"lines_per_page": 5, "fonts_dir_path": "old"}), encoding="utf-8")
+
+    session.write_project_settings(tmp_path, {"fonts_dir_path": "new"})
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"lines_per_page": 5, "fonts_dir_path": "new"}
+    path.write_text("{broken", encoding="utf-8")
+    with pytest.raises(session.RepoError):
+        session.write_project_settings(tmp_path, {"fonts_dir_path": "x"})
+    assert path.read_text(encoding="utf-8") == "{broken"

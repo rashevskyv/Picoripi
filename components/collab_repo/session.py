@@ -6,10 +6,11 @@ progress window (Get, Send, Join, Share); ``run_in_background`` is quiet (the re
 """
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Mapping, Optional, Sequence, Tuple
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject
@@ -21,6 +22,7 @@ from core.collab.repo import package, store
 from core.collab.repo.rows import Cancelled, RepoError, never, same_login
 from core.i18n import tr
 from utils import app_mode
+from utils.atomic_io import atomic_write_json
 from utils.logging_utils import log_error, log_info
 
 
@@ -147,8 +149,24 @@ def asset_entries(rules: Any, project: Any, project_dir: Path, roots: Sequence[A
     ``roots`` it also finds the files that differ from the game folders."""
     fonts = rules.get_font_sources() if hasattr(rules, "get_font_sources") else []
     textures = rules.get_texture_sources() if hasattr(rules, "get_texture_sources") else []
-    return project_assets.check(fonts, textures, dict(project.metadata), package.project_settings(project, project_dir),
-                                project_dir, roots)
+    metadata = dict(project.metadata)
+    return project_assets.check(fonts, textures, metadata, package.project_settings(project, project_dir), project_dir,
+                                roots, project_assets.project_text_files(project.blocks, metadata))
+
+
+def write_project_settings(project_dir: Path, changes: Mapping[str, Any]) -> None:
+    """Worker side: put only the keys of ``changes`` into ``project_settings.json`` (read, update, atomic write).
+
+    Touches no main-window state. A file that cannot be read or written is a refusal with a message."""
+    path = Path(project_dir) / "project_settings.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        data.update(changes)
+        atomic_write_json(path, data, indent=4, ensure_ascii=False)
+    except (OSError, ValueError) as exc:
+        raise RepoError(tr("The project settings file could not be saved: {error}").format(error=exc)) from exc
 
 
 def search_roots(rules: Any, project_dir: Path, picked: Sequence[Tuple[str, str]] = ()) -> List[Any]:

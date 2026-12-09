@@ -189,21 +189,25 @@ class GameRules(TwilightPrincessRules):
 
     def _is_family_project(self) -> bool:
         """The open project is a Wind Waker family project: its folder has a ``family.json``, or (a member's copy of
-        it, which has none) its source folder holds the "Shared" or "HD only" message folders. Only a positive answer
-        is kept per project: ``family.json`` or the folders may not exist yet when the first question comes."""
+        it, which has none) its source folder holds the "Shared" or "HD only" message folders. Both answers are kept
+        for one project object (one project load): a sync asks once per file. While no project object exists (the
+        wizard is still making the folders) nothing is kept, so a later question sees the new ``family.json``.
+        ponytail: a ``family.json`` written after the project object exists is seen when the project is reopened."""
         manager = getattr(getattr(self, "mw", None), "project_manager", None)
         folder = str(getattr(manager, "project_dir", "") or "")
-        source = str((getattr(getattr(manager, "project", None), "metadata", None) or {}).get("source_path") or "")
-        if getattr(self, "_family_seen", (None, None))[:2] == (folder, source):
-            return True
+        project = getattr(manager, "project", None)
+        source = str((getattr(project, "metadata", None) or {}).get("source_path") or "")
+        seen = getattr(self, "_family_seen", None)
+        if seen is not None and project is not None and seen[:2] == (folder, source) and seen[2] is project:
+            return seen[3]
         from plugins.zelda_ww.family import family_config
         try:
             found = family_config(folder) is not None
         except (OSError, ValueError, KeyError):
             found = False
         found = found or bool(source) and any((Path(source) / name).is_dir() for name in (SHARED_FOLDER, HD_ONLY_FOLDER))
-        if found:
-            self._family_seen = (folder, source)
+        if project is not None:
+            self._family_seen = (folder, source, project, found)
         return found
 
     def includes_source_file(self, rel_path: str) -> bool:

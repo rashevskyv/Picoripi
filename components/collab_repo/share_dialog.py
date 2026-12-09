@@ -309,13 +309,19 @@ class ShareDialog(QDialog):
                          "with the game folder files? Edits made to the project's copies will be lost.").format(
                     count=len(differing))):
             return
+        guard = session.WriteGuard()       # a cancel before the first file stops with nothing written; later it is ignored
         session.run_repo_call(
-            self._mw, lambda cancelled: project_assets.update_from_roots(differing, cancelled),
-            self._updated, tr("Updating fonts and textures…"))
+            self._mw,
+            lambda cancelled: project_assets.update_from_roots(differing, cancelled, lambda: guard.begin_write(cancelled)),
+            self._updated, tr("Updating fonts and textures…"), guard)
 
     def _updated(self, report: project_assets.Report) -> None:
         text = tr("Replaced {count} files of the project with the game folder files.").format(count=len(report.copied))
-        session.notify(self, text + (" " + tr("Stopped before the end.") if report.stopped else ""), report.stopped)
+        if report.failed:
+            text += " " + tr("{count} files could not be replaced.").format(count=len(report.failed))
+        if report.stopped:
+            text += " " + tr("Stopped before the end.")
+        session.notify(self, text, bool(report.failed or report.stopped), "\n".join(report.failed))
         self.refresh_assets()
 
     def _copied(self, report: project_assets.Report) -> None:
@@ -324,15 +330,18 @@ class ShareDialog(QDialog):
             settings = self._project.metadata.get("settings")
             if isinstance(settings, dict):
                 settings[key] = value
-        if report.settings:
-            saver = getattr(getattr(self._mw, "settings_manager", None), "save_settings", None)
-            if callable(saver):
-                self._start_quiet(lambda _cancelled: saver(), lambda _ok, _value: None)     # a disk write: not here
+        if report.settings:         # a disk write on a worker; it reads no main-window state
+            changes, folder = dict(report.settings), self._dir
+            self._start_quiet(lambda _cancelled: session.write_project_settings(folder, changes), self._settings_saved)
         text = tr("Copied {count} files into the project.").format(count=len(report.copied))
         if report.missing:
             text += " " + tr("Still missing: {names}.").format(names=", ".join(report.missing[:5]))
         session.notify(self, text, warning=bool(report.missing))
         self.refresh_assets()
+
+    def _settings_saved(self, ok: bool, value: Any) -> None:
+        if not ok:
+            session.notify(self, str(value), True)
 
     def _find_in_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, tr("Folder with the game's files"))

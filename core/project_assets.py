@@ -14,6 +14,8 @@ search root. The settings folders ``fonts_dir_path`` / ``orig_fonts_dir_path`` t
 Given the search roots, ``check`` also finds a file of the project whose counterpart under a search root has other
 bytes: the status ``differs`` (the project copy went stale, or was edited). ``update_from_roots`` overwrites those
 project files, source and translated copies, from the search roots, atomically. Both read files: run them in a worker.
+A file that is the source or translation file of a project text block (``project_text_files``) is never ``differs``
+and never overwritten, and a translated copy behind a link makes the entry ``linked``.
 """
 from __future__ import annotations
 
@@ -50,11 +52,14 @@ class Entry:
     descriptor: Optional[Dict[str, Any]] = field(default=None, repr=False)
     setting: str = ""
     updates: List[Tuple[Path, Path]] = field(default_factory=list, repr=False)   # (game file, project file) of DIFFERS
+    protected: frozenset = field(default_factory=frozenset, repr=False)   # project text files: never overwritten
+    bases: Tuple[Path, ...] = field(default=(), repr=False)    # source and translation folder: a write stays inside
 
 
 @dataclass
 class Report:
     copied: List[str] = field(default_factory=list)       # relative paths placed in the source folder
+    failed: List[str] = field(default_factory=list)       # files an update could not replace (or refused to touch)
     missing: List[str] = field(default_factory=list)      # labels still not inside the project
     settings: Dict[str, str] = field(default_factory=dict)   # new values of settings the caller must save
     stopped: bool = False
@@ -101,8 +106,30 @@ def _differs(theirs: Path, mine: Path) -> bool:
         return False
 
 
-def _stale(files: Sequence[str], metadata: Mapping[str, Any], roots: Sequence[SearchRoot]) -> List[Tuple[Path, Path]]:
-    """``(game file, project file)`` pairs whose bytes differ. The first search root that holds a file decides."""
+def _key(path: Any) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def project_text_files(blocks: Iterable[Any], metadata: Mapping[str, Any]) -> frozenset:
+    """The files of the project that hold its text: the source and translation file of every block, and the archive
+    a block is a member of. A font or texture descriptor may name one of them (a disc banner, a main executable);
+    such a file is the owner's translation and is never replaced from a game folder."""
+    source = str(metadata.get("source_path") or "")
+    translated = str(metadata.get("translation_path") or "")
+    out = set()
+    for block in blocks:
+        archive = (getattr(block, "metadata", None) or {}).get("archive_rel_path")
+        for base, rel in ((source, getattr(block, "source_file", "")), (source, archive),
+                          (translated, getattr(block, "translation_file", "")), (translated, archive)):
+            if base and rel and not str(rel).startswith(".extracted/"):
+                out.add(_key(Path(base) / str(rel)))
+    return frozenset(out)
+
+
+def _stale(files: Sequence[str], metadata: Mapping[str, Any], roots: Sequence[SearchRoot],
+           protected: frozenset = frozenset()) -> List[Tuple[Path, Path]]:
+    """``(game file, project file)`` pairs whose bytes differ. The first search root that holds a file decides.
+    A file in ``protected`` (project text) is never named."""
     source_root = Path(str(metadata.get("source_path") or ""))
     translated = str(metadata.get("translation_path") or "")
     translation_root = Path(translated) if translated and metadata.get("is_directory_mode", True) else None
@@ -116,19 +143,35 @@ def _stale(files: Sequence[str], metadata: Mapping[str, Any], roots: Sequence[Se
             theirs = Path(game) / rel
             if not _plain_file(Path(game), theirs):
                 continue
-            if not _is_same(theirs, file) and _differs(theirs, Path(file)):
+            if _key(file) not in protected and not _is_same(theirs, file) and _differs(theirs, Path(file)):
                 out.append((theirs, Path(file)))
             if game_translated and translation_root is not None:
                 their_copy, my_copy = Path(game_translated) / rel, translation_root / rel
-                if _plain_file(Path(game_translated), their_copy) and not _is_same(their_copy, my_copy) and (
-                        not my_copy.is_file() or _differs(their_copy, my_copy)):
+                if _key(my_copy) not in protected and _plain_file(Path(game_translated), their_copy) and not _is_same(
+                        their_copy, my_copy) and (not my_copy.is_file() or _differs(their_copy, my_copy)):
                     out.append((their_copy, my_copy))
             break
     return out
 
 
+def _translation_linked(matches: Sequence[str], metadata: Mapping[str, Any]) -> bool:
+    """The translated copy of a match lies behind a link below the translation folder (a write would leave the project)."""
+    translated = str(metadata.get("translation_path") or "")
+    if not translated or not metadata.get("is_directory_mode", True):
+        return False
+    source_root, translation_root = Path(str(metadata.get("source_path") or "")), Path(translated)
+    for match in matches:
+        try:
+            rel = Path(match).relative_to(source_root)
+        except ValueError:
+            continue
+        if _link_below(translation_root, translation_root / rel):
+            return True
+    return False
+
+
 def _scan(kind: str, descriptor: Mapping[str, Any], metadata: Mapping[str, Any],
-          roots: Sequence[SearchRoot] = ()) -> Entry:
+          roots: Sequence[SearchRoot] = (), protected: frozenset = frozenset()) -> Entry:
     module = font_sources if kind == FONT else texture_sources
     source_root = str(metadata.get("source_path") or "")
     label = str(descriptor.get("label") or descriptor.get("path") or "")
@@ -143,8 +186,12 @@ def _scan(kind: str, descriptor: Mapping[str, Any], metadata: Mapping[str, Any],
         return Entry(label, kind, LINKED, matches, dict(descriptor))
     if not all(_under(m, source_root) for m in matches):
         return Entry(label, kind, OUTSIDE, matches, dict(descriptor))
-    updates = _stale(matches, metadata, roots)
-    return Entry(label, kind, DIFFERS if updates else INSIDE, matches, dict(descriptor), updates=updates)
+    if _translation_linked(matches, metadata):
+        return Entry(label, kind, LINKED, matches, dict(descriptor))
+    updates = _stale(matches, metadata, roots, protected)
+    bases = tuple(Path(p) for p in (source_root, metadata.get("translation_path")) if p)
+    return Entry(label, kind, DIFFERS if updates else INSIDE, matches, dict(descriptor), updates=updates,
+                 protected=protected, bases=bases)
 
 
 def _scan_setting(key: str, settings: Mapping[str, Any], project_dir: Any) -> Optional[Entry]:
@@ -159,15 +206,17 @@ def _scan_setting(key: str, settings: Mapping[str, Any], project_dir: Any) -> Op
 
 def check(fonts: Iterable[Mapping[str, Any]], textures: Iterable[Mapping[str, Any]], metadata: Mapping[str, Any],
           settings: Optional[Mapping[str, Any]] = None, project_dir: Any = None,
-          search_roots: Sequence[SearchRoot] = ()) -> List[Entry]:
+          search_roots: Sequence[SearchRoot] = (), protected: Iterable[str] = ()) -> List[Entry]:
     """One entry per descriptor and per non-empty fonts folder setting. Globs folders; with ``search_roots`` it also
     compares the bytes of the files that lie inside with their counterparts (``differs``), so run it in a worker.
+    ``protected`` is ``project_text_files(...)``: those files are never ``differs`` and never overwritten.
 
     A project that is a single file has no descriptor entries: its file is the font or texture file."""
     entries: List[Entry] = []
+    keep = frozenset(protected)
     if metadata.get("is_directory_mode", True) and metadata.get("source_path"):
-        entries += [_scan(FONT, d, metadata, search_roots) for d in fonts or []]
-        entries += [_scan(TEXTURE, d, metadata, search_roots) for d in textures or []]
+        entries += [_scan(FONT, d, metadata, search_roots, keep) for d in fonts or []]
+        entries += [_scan(TEXTURE, d, metadata, search_roots, keep) for d in textures or []]
     for key in SETTING_FOLDERS:
         entry = _scan_setting(key, settings or {}, project_dir)
         if entry is not None:
@@ -246,14 +295,15 @@ def _search_origins(entry: Entry, roots: Sequence[SearchRoot]) -> List[Tuple[Pat
 
 
 def _place(origin: Tuple[Path, Optional[Path], str], source_root: Path, translation_root: Optional[Path],
-           report: Report) -> None:
+           report: Report, protected: frozenset = frozenset()) -> None:
     src, translated, rel = origin
     target = source_root / rel
     if not _under(target, source_root):
         return
-    if choice.copy_file_missing(src, target):
+    if _key(target) not in protected and choice.copy_file_missing(src, target):
         report.copied.append(rel)
-    if translated is not None and translation_root is not None and _under(translation_root / rel, translation_root):
+    if translated is not None and translation_root is not None and _under(translation_root / rel, translation_root) \
+            and _key(translation_root / rel) not in protected:
         choice.copy_file_missing(translated, translation_root / rel)
 
 
@@ -268,6 +318,7 @@ def collect(entries: Sequence[Entry], metadata: Mapping[str, Any], search_roots:
     source_root = Path(str(metadata.get("source_path") or ""))
     translated = str(metadata.get("translation_path") or "")
     translation_root = Path(translated) if translated and metadata.get("is_directory_mode", True) else None
+    protected = frozenset().union(*(e.protected for e in entries))
     for entry in entries:
         if entry.status in (INSIDE, DIFFERS, LINKED):            # a file that is there is never overwritten here
             continue
@@ -292,7 +343,7 @@ def collect(entries: Sequence[Entry], metadata: Mapping[str, Any], search_roots:
             if cancelled():
                 report.stopped = True
                 break
-            _place(origin, source_root, translation_root, report)
+            _place(origin, source_root, translation_root, report, protected)
         if report.stopped:
             break
     after = {e.label: e for e in check([e.descriptor for e in entries if e.kind == FONT and e.descriptor],
@@ -303,12 +354,31 @@ def collect(entries: Sequence[Entry], metadata: Mapping[str, Any], search_roots:
     return report
 
 
-def update_from_roots(entries: Sequence[Entry], cancelled: Callable[[], bool] = _never) -> Report:
+def _refused(entry: Entry, mine: Path) -> bool:
+    """A target the update must not write: project text, or a place that is not plainly inside the project."""
+    if _key(mine) in entry.protected:
+        return True
+    if not entry.bases:
+        return False
+    named = [base for base in entry.bases if _is_in(mine, base)]
+    return not named or any(not _under(mine, base) or _link_below(base, mine) for base in named)
+
+
+def _is_in(path: Path, base: Path) -> bool:
+    """``path`` is named below ``base`` (as written, nothing resolved)."""
+    return Path(_key(path)).is_relative_to(_key(base))
+
+
+def update_from_roots(entries: Sequence[Entry], cancelled: Callable[[], bool] = _never,
+                      before_write: Callable[[], None] = lambda: None) -> Report:
     """Overwrite the project's files of every ``differs`` entry (source and translated copies) with the game's files.
 
-    Each file goes through a temporary name and a rename, so a stop or an error leaves the old file whole."""
+    Each file goes through a temporary name and a rename, so a stop or an error leaves the old file whole. An
+    error on one file (``report.failed``) does not stop the others. Project text files and files behind a link
+    are refused (``report.failed``). ``before_write`` runs once, right before the first write."""
     report = Report()
     done = set()
+    started = False
     for entry in entries:
         for theirs, mine in entry.updates if entry.status == DIFFERS else ():
             if mine in done:
@@ -316,8 +386,18 @@ def update_from_roots(entries: Sequence[Entry], cancelled: Callable[[], bool] = 
             if cancelled():
                 report.stopped = True
                 return report
-            choice.copy_file_over(theirs, mine)
             done.add(mine)
+            if _refused(entry, mine):
+                report.failed.append(str(mine))
+                continue
+            if not started:
+                before_write()
+                started = True
+            try:
+                choice.copy_file_over(theirs, mine)
+            except OSError:
+                report.failed.append(str(mine))
+                continue
             report.copied.append(mine.name)
     return report
 

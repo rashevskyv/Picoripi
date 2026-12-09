@@ -1,11 +1,12 @@
 """Keys, hashes, the null rule, logins, the file formats and the trust boundary of the inbox."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from core.collab.repo import store
-from core.collab.repo.rows import (RepoError, block_names_of, build_index, duplicate_blocks, sanitize_login, src_hash,
+from core.collab.repo.rows import (BlockNames, RepoError, block_names_of, build_index, duplicate_blocks, sanitize_login, src_hash,
                                    text_value, value_at)
 from core.project_models import Block, Project
 from .helpers import MEMBERS, MESSAGE, ROM, Person, publish
@@ -54,9 +55,46 @@ def test_a_rename_changes_no_key_and_no_fingerprint():
     assert index.label("Shared/message.msbt", "0001") == "Menu texts"      # the label follows the rename
 
 
-def test_two_blocks_with_one_key_are_refused():
-    with pytest.raises(RepoError, match="same file and name"):
-        build_index([("single_file", "0000"), ("single_file", "0000")], [["x"], ["y"]])
+def test_the_keys_of_a_real_project_are_never_twice_the_same():
+    """``block_names_of`` counts blocks per file, so no project it describes can hit the duplicate refusal."""
+    mixed = [("a.msbt", "a"), ("a.msbt", "a"), ("b.msbt", "a"), ("a.msbt", "a")]
+    for directory_mode in (True, False):
+        names = block_names_of(_window(directory_mode, mixed, [["x"]] * 4))
+        assert duplicate_blocks(names) == [] and len(set(names)) == 4
+
+
+def _container_window(order, data_by_name, container="my game (1).arc"):
+    """A file-mode project whose file is a container: one project block per inner file, in ``order``."""
+    blocks = [Block(name=Path(inner).stem, source_file=f".extracted/sources/{container}/{inner}",
+                    metadata={"is_archive_member": True, "archive_rel_path": container, "archive_file_name": inner})
+              for inner in order]
+    project = Project(metadata={"is_directory_mode": False}, blocks=blocks)
+    return SimpleNamespace(data_store=SimpleNamespace(data=[data_by_name[i] for i in order], block_names={}),
+                           project_manager=SimpleNamespace(project=project),
+                           block_to_project_file_map={i: i for i in range(len(order))})
+
+
+def test_file_mode_container_members_are_keyed_by_their_inner_path():
+    data = {"msg/a.bmg": ["a1", "a2"], "msg/b.bmg": ["b1"], "c.bmg": ["c1"]}
+    owner = _container_window(["c.bmg", "msg/b.bmg", "msg/a.bmg"], data, "Zelda.arc")      # new files were appended
+    member = _container_window(["msg/a.bmg", "msg/b.bmg", "c.bmg"], data, "other name.arc")  # the container's order
+    rows = lambda win: {(f, b): win.data_store.data[i] for i, (f, b) in enumerate(block_names_of(win))}
+    assert rows(owner) == rows(member)
+    assert set(rows(owner)) == {("msg/a.bmg", "0000"), ("msg/b.bmg", "0000"), ("c.bmg", "0000")}
+    fingerprint = lambda win: build_index(block_names_of(win), win.data_store.data).fingerprint()
+    assert fingerprint(owner) == fingerprint(member)
+    assert not any("Zelda" in f or "other name" in f for f, _b in block_names_of(owner) + block_names_of(member))
+
+
+def test_the_user_file_name_is_cut_out_of_an_inner_path():
+    win = _container_window(["Zelda.arc/msg/a.bmg"], {"Zelda.arc/msg/a.bmg": ["x"]}, "Zelda.arc")
+    assert block_names_of(win) == [("msg/a.bmg", "0000")]
+
+
+def test_the_label_of_a_block_is_found_without_a_scan():
+    names = BlockNames([("f", "0000"), ("f", "0001")], ["First", "Second"])
+    assert names.label("f", "0001") == "Second" and names.label("f", "0009") == "0009"
+    assert BlockNames().label("f", "0000") == "0000"
 
 
 def test_hash_fingerprint_and_null_rule(tmp_path):
