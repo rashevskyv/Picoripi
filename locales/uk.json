@@ -3569,6 +3569,7 @@
   "{0}: the message attributes (INF1) changed; only the text may change": "{0}: змінено атрибути повідомлень (INF1); можна змінювати лише текст",
   "{0}: the name table has no room for the longer entries; shorten them.": "{0}: у таблиці немає місця для довших записів; скоротіть їх.",
   "{0}: the new content is not bytes": "{0}: новий вміст не є байтами",
+  "{0}: the font picture is not where the atlas header says": "{0}: картинка шрифту лежить не там, куди вказує заголовок атласу",
   "{0}: the number of messages changed; only the text may change": "{0}: змінилася кількість повідомлень; змінювати можна лише текст",
   "{0}: the number of records changed; only the text may change": "{0}: змінилася кількість записів; змінювати можна лише текст",
   "{0}: the project folder must be the res/Msguk or res/Msgus folder of the game.": "{0}: тека проєкту має бути теку res/Msguk або res/Msgus гри.",

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 from collections import Counter
 from pathlib import Path
 from typing import Callable, Dict, List, Set, Tuple
@@ -104,7 +105,11 @@ def rebuild_unit(grids: fonts.Grids, unit: unpack.Unit, change, edits: Dict[str,
             out_msgs.append((ident, messages.text_to_words(text, end, glyph_of)))
         msd = messages.msd_build(flag, out_msgs, len(msd))
         msd += bytes(-len(msd) % 0x20)
-    return msd, messages.mtd_build(atlas, glyphs)
+    mtd = messages.mtd_build(atlas, glyphs)
+    at = struct.unpack_from(">I", mtd, 4)[0]                     # the game finds the atlas picture through this word
+    if mtd[at:at + 4] != gx.TPL_MAGIC:                           # never write an atlas whose picture the game cannot find
+        raise ValueError(tr("{0}: the font picture is not where the atlas header says", unit.rel))
+    return msd, mtd
 
 
 def _asset_changes(source: Path, translation: Path, read: Callable[[str], bytes],

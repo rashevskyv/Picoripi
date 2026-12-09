@@ -1,6 +1,7 @@
 All notable changes to the **Picoripi** project will be documented in this file.
 
 ## [Unreleased]
+- MadWorld: fixed a crash on the first scene ("invalid version number for texture palette"): with many Ukrainian glyphs the glyph table grew past the font picture, but the atlas header still pointed at 0x1000. The header now holds the real picture offset, and the build refuses to write an atlas whose picture is not there.
 
 ## [0.3.180] - 2026-12-08
 - AI Translation settings: new **Anthropic** provider (default endpoint, editable model list, Claude Sonnet 5.5) and a **New Preset** button; the Default preset is now recognised with a translated interface.

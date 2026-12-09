@@ -19,6 +19,7 @@ from . import gx
 NEWLINE, SPACE, END = 0x8000, 0x8001, 0x8002
 ARGS = (0x8010, 0x8073, 0x8093, 0x8095, 0x8F00, 0x8F01)
 LABELS = Path(__file__).with_name("glyph_labels.json")
+GLYPH_BASE = 0x1000      # the game's constant: word GLYPH_BASE + i is glyph i of the unit's atlas
 TAG = re.compile(r"<([0-9A-F]{4})(?::([0-9A-F]{4}))?>|<(?:G:|#)([0-9A-F]{4})>")
 
 
@@ -58,14 +59,15 @@ def glyph_key(w: int, h: int, alpha: bytes) -> str:
 
 def mtd_parse(body: bytes) -> dict:
     """Records, sizes and pictures of an atlas; glyphs ``{index: (w, h, palette indices, adv, height, page)}``."""
-    size, first, count = struct.unpack_from(">III", body, 0)
+    size, _tpl_at, count = struct.unpack_from(">III", body, 0)
+    first = GLYPH_BASE
     recs = [struct.unpack_from(">HHffff", body, 12 + 20 * k) for k in range(count)]
     wcount, wa, wb = struct.unpack_from(">III", body, size)
     widths = {}
     for k in range(wcount):
         idx, _page, w, h = struct.unpack_from(">HHff", body, size + 12 + 12 * k)
         widths[idx] = (w, h)
-    tpl_at = (size + 12 + 12 * wcount + 0xFFF) & ~0xFFF
+    tpl_at = _tpl_at
     tpl = body[tpl_at:]
     pages = []
     n = struct.unpack_from(">I", tpl, 4)[0]
@@ -121,9 +123,10 @@ def mtd_build(old: dict, glyphs: Dict[int, tuple]) -> bytes:
             px[(y + r) * width + x:(y + r) * width + x + gw] = cell[r * gw:(r + 1) * gw]
         recs += struct.pack(">HHffff", i, 0, x / width, y / height, (x + gw) / width, (y + gh) / height)
         wtab += struct.pack(">HHff", i, 0, adv, gheight)
-    table = struct.pack(">III", 12 + len(recs), old["first"], len(order)) + recs
-    table += struct.pack(">III", len(order), *old["whead"]) + wtab
-    table += bytes(-len(table) % 0x1000)
+    table = recs + struct.pack(">III", len(order), *old["whead"]) + wtab
+    table += bytes(-(12 + len(table)) % 0x1000)
+    # The game finds the picture at the offset in word 1; message words count glyphs from GLYPH_BASE, whatever it is.
+    table = struct.pack(">III", 12 + len(recs), 12 + len(table), len(order)) + table
     tpl = gx.tpl(gx.C4, width, height, gx.c4_encode(px, width, height), palette=palette, pal_fmt=0)
     body = table + tpl
     body += bytes(-len(body) % 0x20)

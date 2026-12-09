@@ -91,6 +91,19 @@ def test_atlas_build_then_parse_keeps_the_glyph_pixels():
         assert bytes(got[2]) == g[2]
 
 
+def test_atlas_header_points_at_the_picture_when_the_glyph_table_is_long():
+    """The game reads the picture where word 1 says; a table past 0x1000 bytes (128+ glyphs) moves it."""
+    palette = bytes(v for k in range(16) for v in (k * 17, 255 - k * 16))
+    glyphs = {i: (2, 2, bytes([i % 16] * 4), 3, 2.0) for i in range(200)}
+    old = {"first": 0x1000, "pages": [(16, 16, bytearray(256), palette)], "whead": (0x18, 0x14), "size": 0}
+    body = messages.mtd_build(old, glyphs)
+    at = struct.unpack_from(">I", body, 4)[0]
+    assert at > 0x1000 and at % 0x1000 == 0 and body[at:at + 4] == gx.TPL_MAGIC
+    atlas = messages.mtd_parse(body)
+    assert atlas["first"] == messages.GLYPH_BASE and len(atlas["glyphs"]) == 200
+    assert bytes(atlas["glyphs"][199][2]) == glyphs[199][2]
+
+
 def test_glyph_key_ignores_the_position_of_the_ink():
     left = bytes([9, 9, 0, 0, 0, 0, 0, 0])               # 4 x 2, ink in the left two columns
     right = bytes([0, 0, 9, 9, 0, 0, 0, 0])              # the same shape moved right
