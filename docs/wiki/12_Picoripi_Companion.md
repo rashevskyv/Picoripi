@@ -174,4 +174,4 @@ Add it to the agent's MCP configuration with the command `python -m mcp_server` 
 <!-- wiki-nav -->
 ---
 
-**Previous:** [Working Together and Progress](13_Working_Together.md) · [Back to the wiki index](README.md) · **Next:** [Recipes: I want to ...](Recipes.md)
+**Previous:** [Shared Translation](14_Shared_Translation.md) · [Back to the wiki index](README.md) · **Next:** [Recipes: I want to ...](Recipes.md)

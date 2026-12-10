@@ -430,6 +430,9 @@ class MenuBuilder:
         )
         tools_menu.addAction(self.mw.companion_strings_action)
 
+        from components.collab_repo.menu import install_menu
+        install_menu(self.mw, tools_menu)
+
         self.mw.progress_action = QAction(tr('&Progress...'), self.mw)
         self.mw.progress_action.setToolTip(
             tr('Open the progress page in the browser: translated and left, by day and by block; in a room, the team board')

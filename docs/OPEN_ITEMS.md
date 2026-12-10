@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-26
 owns: unfinished work
-tokens: 74.6k
+tokens: 75.1k
 purpose: Everything left open, one line each, by work package
 ---
 # Open items
@@ -16,6 +16,16 @@ purpose: Everything left open, one line each, by work package
 
 Every unchecked item that is not already a task in `docs/audit/2026-10-01/TASKS.md`. One line each; delete
 the line when it is done or moved into a plan.
+
+## Shared translation, stage 1 follow-ups (2026-12-08, `core/collab/repo/`, `components/collab_repo/`, DECISIONS D51)
+
+- Stage 2 and later: comments, votes and glossary proposals (the inbox fields exist, empty); the GitHub transport with device sign-in (members submit a pull request that touches only `inbox/<login>.json`); the public web page; the co-author ROM build.
+- N64 projects: `Block.source_file` is the ROM file name, so two people with differently named ROM files get different fingerprints; add a stable per-source id to the row key and the fingerprint.
+- Project Manager card issue `assets_missing`: `cards.read_card` reads only the `.uiproj` and never loads the plugin, so it cannot run `core/project_assets.check`; add it when the card gets a cheap plugin-facts path. Other plugins with files outside the project folder implement `get_asset_search_roots` (only `zelda_tww` does).
+- A local block rename changes the key and the fingerprint, so Get is refused until the name is restored; a stable block id would remove this.
+- The series glossary is copied into the member project at package time; decide how later glossary changes reach members.
+- `reviews/*` only grows and a moderator's approvals are re-sent with every Send; prune both after Get confirms them.
+- Toolbar counters "new / mine" for shared translation.
 
 ## Companion translation rows (2026-11-09, branch `claude/web-translation-companion-82b8dc`)
 

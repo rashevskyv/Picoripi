@@ -2,7 +2,7 @@
 status: current
 updated: 2026-11-08
 owns: tools/bfn_editor/ and ui/texture_window.py
-tokens: 4.0k
+tokens: 4.1k
 purpose: Edit game fonts and textures, add Ukrainian letters, and set the fonts folders and default font of a project
 ---
 # Шрифти і текстури

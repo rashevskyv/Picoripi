@@ -5,7 +5,7 @@ from utils.atomic_io import atomic_write_json
 import json
 import time
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 from PyQt6.QtWidgets import QMessageBox, QProgressDialog
 from PyQt6.QtCore import QTimer, Qt
 from .base_handler import BaseHandler
@@ -130,6 +130,56 @@ class IssueScanHandler(BaseHandler):
             log_error(f"Failed to load issues cache: {e}", exc_info=True)
             return None
 
+    def analyze_text(self, block_idx: int, string_idx: int, text: str, original_text: Any = None) -> list:
+        """The problems of ``text`` at one place as the scan finds them: one set of problem ids per subline.
+
+        Changes nothing in the project; the scan stores the result, the To Review window only reads it."""
+        analyzer = getattr(self.mw.current_game_rules, 'problem_analyzer', self.mw.current_game_rules)
+        all_problems_for_string = []  # List of sets, one per subline
+        with analyzer_string_context(analyzer, block_idx, string_idx):
+
+            font_map_for_string = self.mw.helper.get_font_map_for_string(block_idx, string_idx)
+
+            width_threshold_for_string, logical_hard_limit_for_string = self._get_string_thresholds(block_idx, string_idx)
+
+            all_problems_for_string = [] # List of sets, one per subline
+
+            if hasattr(analyzer, 'analyze_data_string'):
+                all_problems_for_string = analyzer.analyze_data_string(text, font_map_for_string, width_threshold_for_string, logical_hard_limit_for_string)
+            elif hasattr(analyzer, 'analyze_subline'):
+                sublines = text.split('\n')
+                for i, subline in enumerate(sublines):
+                    next_subline = sublines[i+1] if i + 1 < len(sublines) else None
+                    problems = analyzer.analyze_subline(
+                        text=subline, next_text=next_subline, subline_number_in_data_string=i, qtextblock_number_in_editor=i,
+                        is_last_subline_in_data_string=(i == len(sublines) - 1), editor_font_map=font_map_for_string,
+                        editor_line_width_threshold=width_threshold_for_string,
+                        full_data_string_text_for_logical_check=text,
+                        logical_hard_limit=logical_hard_limit_for_string
+                    )
+                    all_problems_for_string.append(problems)
+
+            # Check tag mismatch
+            if original_text and hasattr(analyzer, "check_tags_mismatch"):
+                if analyzer.check_tags_mismatch(original_text, text) is True:
+                    tag_warning_id = getattr(analyzer.problem_ids, 'PROBLEM_TAG_WARNING', None)
+                    if not tag_warning_id and isinstance(analyzer.problem_ids, dict):
+                        tag_warning_id = analyzer.problem_ids.get('TAG', None)
+                    if not tag_warning_id:
+                        # Fallback
+                        for pid in getattr(analyzer, 'problem_definitions', {}).keys():
+                            if pid.endswith('_TAG_WARNING'):
+                                tag_warning_id = pid
+                                break
+
+                    if tag_warning_id and isinstance(tag_warning_id, str):
+                        if not all_problems_for_string:
+                            all_problems_for_string = [set()]
+                        if not isinstance(all_problems_for_string[0], set):
+                            all_problems_for_string[0] = set(all_problems_for_string[0])
+                        all_problems_for_string[0].add(tag_warning_id)
+        return all_problems_for_string
+
     def _perform_issues_scan_for_block(self, block_idx: int, is_single_block_scan: bool = False, use_default_mappings_in_scan: bool = False,
                                        strings: Optional[range] = None):
         """Scan a block's strings for issues. ``strings``: only these (a quiet scan goes through a large block in
@@ -146,9 +196,6 @@ class IssueScanHandler(BaseHandler):
         if not isinstance(block_data, list):
             return
 
-        # Use problem_analyzer if it exists, otherwise use the game rules object itself
-        analyzer = getattr(self.mw.current_game_rules, 'problem_analyzer', self.mw.current_game_rules)
-
         for string_idx in (strings if strings is not None else range(len(block_data))):
             text, _ = self.data_processor.get_current_string_text(block_idx, string_idx)
             if text is None: continue
@@ -156,48 +203,7 @@ class IssueScanHandler(BaseHandler):
             text = str(text)
             original_text = block_data[string_idx]
             
-            with analyzer_string_context(analyzer, block_idx, string_idx):
-
-                font_map_for_string = self.mw.helper.get_font_map_for_string(block_idx, string_idx)
-
-                width_threshold_for_string, logical_hard_limit_for_string = self._get_string_thresholds(block_idx, string_idx)
-
-                all_problems_for_string = [] # List of sets, one per subline
-
-                if hasattr(analyzer, 'analyze_data_string'):
-                    all_problems_for_string = analyzer.analyze_data_string(text, font_map_for_string, width_threshold_for_string, logical_hard_limit_for_string)
-                elif hasattr(analyzer, 'analyze_subline'):
-                    sublines = text.split('\n')
-                    for i, subline in enumerate(sublines):
-                        next_subline = sublines[i+1] if i + 1 < len(sublines) else None
-                        problems = analyzer.analyze_subline(
-                            text=subline, next_text=next_subline, subline_number_in_data_string=i, qtextblock_number_in_editor=i,
-                            is_last_subline_in_data_string=(i == len(sublines) - 1), editor_font_map=font_map_for_string,
-                            editor_line_width_threshold=width_threshold_for_string,
-                            full_data_string_text_for_logical_check=text,
-                            logical_hard_limit=logical_hard_limit_for_string
-                        )
-                        all_problems_for_string.append(problems)
-
-                # Check tag mismatch
-                if original_text and hasattr(analyzer, "check_tags_mismatch"):
-                    if analyzer.check_tags_mismatch(original_text, text) is True:
-                        tag_warning_id = getattr(analyzer.problem_ids, 'PROBLEM_TAG_WARNING', None)
-                        if not tag_warning_id and isinstance(analyzer.problem_ids, dict):
-                            tag_warning_id = analyzer.problem_ids.get('TAG', None)
-                        if not tag_warning_id:
-                            # Fallback
-                            for pid in getattr(analyzer, 'problem_definitions', {}).keys():
-                                if pid.endswith('_TAG_WARNING'):
-                                    tag_warning_id = pid
-                                    break
-
-                        if tag_warning_id and isinstance(tag_warning_id, str):
-                            if not all_problems_for_string:
-                                all_problems_for_string = [set()]
-                            if not isinstance(all_problems_for_string[0], set):
-                                all_problems_for_string[0] = set(all_problems_for_string[0])
-                            all_problems_for_string[0].add(tag_warning_id)
+            all_problems_for_string = self.analyze_text(block_idx, string_idx, text, original_text)
 
             for i, problem_set in enumerate(all_problems_for_string):
                 if problem_set:

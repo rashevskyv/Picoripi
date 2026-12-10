@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-14
 owns: decisions and their reasons
-tokens: 30.1k
+tokens: 33.6k
 purpose: Why the code is the way it is: one short record per decision
 ---
 # Decisions
@@ -1245,3 +1245,170 @@ window saves a project; that is the next change (write through `DataStateProcess
 
 **Cost.** Unsaved edits in an open window are invisible. `scan_string` does not measure width: that needs the
 project's font map, and the editor builds it from window state. Strings of a project are not exposed yet.
+
+## D51. Shared translation through a repository folder: fork-and-inbox, the owner publishes (2026-12-08, owner)
+
+**Context.** Rooms (`core/collab/`) need a live host and the same game files on every computer. The owner wants
+co-translators without a VPS and without invite tokens. The final target is a public GitHub translation repo with
+`members.json`: members submit by pull request that touches only their own `inbox/<login>.json`; only the owner writes
+`main`. No original text, font or texture may be in the public repo.
+**Decision.** Stage 1 is the same tree in a plain local folder (the "repo folder"); a later GitHub transport only syncs
+a checkout. Rooms stay as they are. Code: `core/collab/repo/` (no Qt: `rows`, `store`, `merge`, `package`) and
+`components/collab_repo/` (Tools → Shared Translation). All files are UTF-8 JSON, written atomically, with
+`"format": 2`; another number is refused (format 1 had the user's file name in file-mode keys), never half-read;
+unknown fields are ignored. One constant, `store.FORMAT`, covers the repo files and the package.
+
+*Repo folder (public in the end)*
+- `collab.json`: `project {id, name, plugin}` (an allow-list), `source_fingerprint`, `revision` (int, +1 per Publish),
+  `repos {translation, patch_gc, patch_hd}` (addresses, free text; the dialog calls the last two "Patch repository 1, 2").
+- `members.json`: `members [{login, id, role}]`. `role` is `owner`, `moderator`, `translator` or `observer`; exactly one
+  owner; logins unique without case; `id` is reserved for the GitHub id (null now).
+- `main/<source_file>.json`: `file`, `blocks {<block ordinal>: [{src, text}, ...]}`. The list index is the row number.
+- `inbox/<login>.json` (written only by that member; every Send replaces it): `login`, `revision` (the main revision
+  the member last got), `changes [{file, block, row, src, base, text}]`, `approvals [{login, file, block, row,
+  text_hash}]` (`login` = author of the approved change; only a moderator fills it), and `comments`, `votes`,
+  `glossary`: written empty, ignored on read (later stages).
+- `reviews/<login>.json` (written by the owner at Publish): `rejected [{file, block, row, text_hash, reason}]`.
+  It only grows; a "accepted with an edit" is stored as a rejection of the proposal with that reason.
+
+*Local, in the project folder, never in the repo*
+- `collab/config.json`: `repo` (path), `login`.
+- `collab/base.json`: `revision`, `files {file: {block: [text value, ...]}}` = main as of the last Get.
+- `collab/decisions.json` (owner or moderator, until Publish or Send): `rejected {login: [rejection]}` and
+  `approvals [{login, file, block, row, text_hash}]`. Publish clears it.
+
+**Row key** = `(source_file with "/", block ordinal, row index)`, written `file::block::row`. The block part is the
+ordinal (`0000`, `0001`, ...) of the data block among the data blocks of the same source file, counted in data-store
+order. The load worker (`handlers/project_action/load_worker.py`) emits data blocks in the order of the project blocks
+(the sync appends them in the parse order of the file) and, for a file that parses into several parts, in parse order.
+Both are the same on two computers that hold the same files and plugin, and the user cannot reorder them (drag and drop
+changes the virtual folders only). A rename of a block changes `Block.name` and `block_names`, never an ordinal, so it
+changes no key and not the source fingerprint. The name the user sees (a separate label: `rows.BlockNames.labels`)
+is used only for words: the conflict window, the review list, the Skipped list and the messages.
+`SavedTranslationsManager._block_key_prefix` is not used: one project block without `internal_key` that parses into
+several data blocks gives every part the same prefix (lines 189-198 of the load worker). If two machines order the
+blocks of a file differently, the original texts under the keys differ and the fingerprint refuses Get and the package.
+A repeated `(source_file, block key)` still cannot be shared. In a file-mode project (`is_directory_mode` false: one ROM
+or file) the user's file name must not reach a key, because two members name the same ROM differently: the file part is
+the constant `single_file` for a plain file. When the file is a container whose inner files become project blocks
+(`metadata.archive_file_name`, source path `.extracted/sources/<file>/<inner>`), the file part is the inner path
+(forward slashes, a segment equal to the container's name cut out), so ordinals count inside one inner file and the
+different order in which an owner (new inner files appended) and a member (container order) hold the blocks changes no
+key. Directory-mode keys count per source file.
+**Fonts and textures from game folders** (`core/project_assets.py`): a file that is the source or translation file of a
+project text block, or the archive of an archive member (`project_text_files`), is never `differs` and never written by
+Update or Copy, and `update_from_roots` refuses such a target itself; the translated copy behind a link below the
+translation folder makes the entry `linked`. Update goes on after an `OSError` on one file and reports the failed ones;
+a Cancel is decided by the same `WriteGuard`. The setting path written by Copy is saved on a worker as the changed keys
+only (`write_project_settings`), never through the main window.
+`main/<file>.json` keeps the blocks in ordinal order.
+**Source hash** `src` = first 16 hex of sha256 of the exact original text (UTF-8, no normalisation).
+**Text value** is the translation string, or `null` when the row's current text equals the original. An untranslated row
+publishes `text: null`, so the original text never enters the folder; reading `null` means "the local original".
+**Source fingerprint** = sha256 of the sorted lines `file TAB block TAB row TAB src`. Get, and the package import, are
+refused when it differs from `collab.json`. A row whose `src` differs, or whose key is absent, is skipped and counted.
+**Three-way merge per row.** For every main row with the same `src` and `theirs != base`, the sides `base` (`base.json`;
+absent = `null`), `theirs` (main) and `mine` go through `core.companion_strings.sort_phone_edits`: take (mine = base),
+nothing (mine = theirs), conflict (the user picks per row; Cancel changes nothing, `base.json` stays). Texts enter the
+project only through `DataStateProcessor` (undoable) and `base.json` moves after that succeeded. Get saves the project
+first. A row that changed while Get ran is skipped (it keeps its old base value, so the next Get offers it again) and
+reported with its own sentence. The message counts taken, kept and replaced rows that were written (disjoint),
+accepted and rejected own changes (with the reasons, block name and row number) and skipped rows. A failed save after
+the texts went in leaves `base.json` alone and the status bar says so (the app's save has shown its own box). Send
+saves the project first, then writes the rows whose text value differs from base, minus texts the owner already
+rejected; with none it says so. The conflict window names each row by block name and row number.
+**Roles** go through `allowed` in `core/collab/roles.py` only: owner = `HOST`; `edit` = may send (owner, moderator,
+translator); `approve` = may pre-approve (owner, moderator); review, Accept, Reject, Edit and Publish are owner only.
+Nothing is written to the repo folder before Publish; the first Share is a Publish of revision 1. Publish and Create
+Package save the project first. Create is two steps: a worker plans without a write (`plan_create`); if the project has
+texts the repo folder does not have, the GUI asks ("The repo folder is at revision N. Your project has texts that are
+not published yet. Creating the package publishes revision N+1 first."); a second worker writes (`write_create`). A
+clean state and the first init of an empty folder ask nothing. Create refuses a repo folder of another owner or with
+another game-text fingerprint (the project id is not compared: a `.uiproj` without an id gets a new one at every
+load), a non-empty folder without `collab.json`, a folder that is a file, and a folder that overlaps the project,
+source or translation folder in either direction. If the package fails after the Publish, the message says the repo
+folder was updated.
+**One operation at a time.** `mw.shared_busy` is set by every repo read or write (`run_repo_call`,
+`run_in_background(..., mw)`, the save in `save_then`) and cleared on success, refusal, crash and cancel; the five
+menu actions and the review buttons refuse or stay off while it is set. A Cancel is decided with the worker's first
+write under one lock (`WriteGuard`): either nothing is written, or the cancel is refused and the progress window
+shows "Finishing…" until the result arrives.
+**To Review table.** Status column ("conflict", tinted row). The Problems column runs
+`IssueScanHandler.analyze_text` (the scan's own per-string checks, no project state changed) plus the layout-contract
+fit checks, lazily in slices for the rows the view asks for. Accept and Edit write through `apply_rows`; a row that
+changed meanwhile is skipped, only written rows are counted and recorded ("Accepted with an edit." included). Decisions
+live in `collab/decisions.json`: `{"rejected": {login: [{file, block, row, text_hash, reason}]}, "approvals": [{login,
+file, block, row, text_hash}]}`; Publish clears it.
+**The inbox is untrusted input** (it will arrive by pull request). A file is read only when its name = its `login` field
+= a member of `members.json` whose role may edit, it is valid JSON of at most 20 MB with format 1, and the schema is
+exact (texts at most 100,000 characters). Each change must name an existing row with the same `src`; each approval must
+name another member and come from a role that may approve. Everything else is listed on the Skipped tab with a reason
+and never applied. A login is ASCII `A-Z a-z 0-9 - _`, 1 to 39 characters, no Windows device name.
+**Access package** (owner to member, private) is a zip built from an explicit allow-list: `manifest.json`, `source/**`,
+`translation/**`, `fonts/**`, `textures/**`, `glossary/**`, `settings.json`, `base.json`. Never the `.uiproj`, never
+`project_settings.json` (API keys, external tools, absolute paths); links, junctions, dot files, `*.bak*`, `collab/` are
+skipped; a folder that is or holds the project folder is refused. `settings.json` holds only keys named in
+`core/collab/repo/package.py` (`_SETTINGS`), each with a type check, and drops a value that looks like a path, a URL or
+expandable text (`%VAR%`, `$`). `block_names` travel so both sides show the same block names; a bad value refuses. A
+`*.part` file (a copy killed half-way) is skipped like a dot file. Export applies the import caps (entries, bytes) and
+refuses a package no member could import.
+`string_metadata` keeps only `font_file` and `width`. `default_tag_mappings` does not travel: saving it writes the
+plugin's per-user `aliases.json` and would change the member's other projects of that plugin. Import refuses an entry
+name with `\`, `:`, `..`, a device name, a trailing dot or space, a link, an unknown top-level name, a duplicate that
+differs only by case, more than 200,000 entries or 4 GiB (also counted while unpacking), a plugin this Picoripi lacks, a
+stale fingerprint and a target folder that is not empty; on an error it removes what it wrote. The member project is
+made by `ProjectManager.create_new_project`, not by copying a `.uiproj`. Tests plant a sentinel secret and a sentinel
+original string and look for them in every byte of the package and of the repo folder.
+
+**Cost / known limits.**
+- N64 projects: `Block.source_file` is the ROM file name, so two people with differently named ROM files get different
+  fingerprints. A stable per-source id is needed later.
+- Two projects of one game whose plugin version orders the blocks of a file differently have different keys under
+  the same ordinals; the fingerprint refuses Get, and the owner sends a new package.
+- Publish writes `main/`, then the members, the reviews, `collab.json` and last the owner's `base.json`. After a crash in
+  between, the next Publish finds a difference (`merge.nothing_to_publish` compares `main/` with its original-text hashes,
+  `collab.json` without the revision, the members, the reviews and the local base) and finishes the job. A `main/` file
+  that cannot be read counts as "something to publish".
+
+**Assets inside the project (2026-12-09, owner).** A project whose fonts and text textures lie outside it is broken: the
+member's preview and the Fonts and Textures tools find nothing. So the package carries only what is inside the project,
+and the program puts the files there. The earlier "Extra folders" list (unpacked to `fonts/extra<N>`, which nothing read)
+is removed, with the `extra` argument of `export_package`.
+- `core/project_assets.py` (no Qt). `check` gives one entry per font or texture descriptor (and per non-empty fonts
+  folder setting): `inside` (resolves under the source folder), `outside` (resolves, but not under it: a `../` candidate or
+  an absolute folder), `missing`, `linked` (a part of the file's path inside the source folder is a link or a junction:
+  a package does not carry it) or, with the search roots given, `differs` (the counterpart under a search root has other
+  bytes: size first, then content, in the worker). `collect` copies whole files, never overwrites, atomically
+  (`data_location_choice.copy_file_missing`), cancellable, never follows a link or junction under a search root (such a
+  file stays missing) and opens no archive. A `../` candidate found outside gets a translated copy only when it lies
+  under the translation folder (sibling source and translation folders reach one file; that is no copy).
+- **Stale copies.** The project holds its own copy of each file. `project_assets.update_from_roots` overwrites the
+  `differs` files (source and translated copies) from the search roots, atomically (`copy_file_over`). The dialog asks
+  once ("edits made to the project's copies will be lost"). Create Package computes the check in a worker and asks one
+  question that names the counts of missing and differing entries.
+- **Layout rule.** A file lands in the source folder at the relative path of a candidate `path` that does not climb out
+  (the path under the search root; a `../` is dropped for a file found outside), so the descriptors resolve without `../`.
+  The translated copy goes to the same relative path under the translation folder. A fonts folder outside the project goes
+  to `<project>/fonts/dir` / `fonts/orig` and the settings are saved with the new value.
+- **Hook** `BaseGameRules.get_asset_search_roots(project_dir) -> [(source_root, translation_root | None)]`: where the
+  game's own files for the project can be found on this computer, laid out like the source folder. Default none. A
+  candidate path is tried under each root; the first root that holds the main file wins. `zelda_tww` implements it for a
+  family project from `family.json`: the sources are told apart by content (GameCube archives or not, as `scan_family`
+  does), never by their order. The GameCube root is the folder that holds `files/` above its source, with the tail of
+  `gc_translation` removed for its translation root; the Wii U root is the parent of its source with the sibling
+  `translation` folder.
+- **Family descriptors.** In a family project `zelda_tww` also returns the descriptors of `zelda_ww` (Wii U `bffnt_wiiu` /
+  `bflim`; the format handlers are global). A family project is one with a `family.json`, or (a member's copy, which has
+  none) a source folder with `Shared` or `HD only`. Only a yes is remembered per project (`family.json` or the folders
+  may not exist yet at the first question). A plain `zelda_tww` project is unchanged.
+- **No new blocks.** In a family project `zelda_tww.includes_source_file` accepts only `Shared/` and `HD only/`, so the
+  copied archives, fonts and layouts are never scanned for text (and never opened).
+- UI: Share lists the entries (in the project / outside / missing / link / differs), **Copy into the Project**, **Update
+  from the Game Folders**, **Find in Folder…** (an extra search root the user picks; its subfolders are read in the
+  worker); Create Package asks once when entries are not inside or differ. Join names the missing ones.
+  No Project Manager card issue: `read_card` reads only the `.uiproj` and never loads the plugin, and the check needs the
+  plugin's descriptors.
+- The series glossary is copied into the member project at package time and does not follow later changes.
+- `reviews/*` only grows; a moderator's approvals are re-sent with every Send.
+- No live "new / mine" counters in the toolbar. Comments, votes, glossary proposals, the GitHub transport with device
+  sign-in, the web page and the co-author ROM build are later stages.

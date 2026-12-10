@@ -2,7 +2,7 @@
 status: current
 updated: 2026-10-26
 owns: feature inventory
-tokens: 15.2k
+tokens: 15.3k
 purpose: Every feature in detail; the wiki wins on a conflict
 ---
 # Picoripi features
@@ -57,6 +57,7 @@ page and a wiki page disagree, the wiki page is right and this page needs the fi
   - Re-engineered `header_grid` above the translation editor into a compact 2-row layout (Row 0: `Window:` + `Chapter:` on left, Navigation/AI/Fix actions on right; Row 1: `Speaker:` on left, Font/Max-width/Apply on right), raising text editing areas by ~35px and eliminating excessive top margin.
   - Implemented dynamic vertical alignment (`HeaderSyncFilter`) synchronizing the top edge of text editing areas across left (source tabs) and right (editable translation) panels (`left_header.height = right_header.height - tab_bar.height`).
   - Aligned the middle panel revert string button (`→`) directly with Line 1 of both text editors.
+- **Shared Translation (Tools → Shared Translation)**: the owner shares a project through a repo folder and a private access package; members join, translate, and send changes; the owner reviews and publishes; members get the published texts with a three-way merge. No live host. Rooms stay a separate mechanism. See wiki page 14.
 
 
 ## High-Performance Archive Management

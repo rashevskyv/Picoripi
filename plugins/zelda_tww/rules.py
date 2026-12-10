@@ -20,6 +20,7 @@ from plugins.common.msbt import MAGIC as MSBT_MAGIC, Msbt
 from plugins.zelda_ww.tags import TAG_RE as HD_TAG_RE, from_editor, to_editor
 from plugins.zelda_bmg.rules import GameRules as TwilightPrincessRules
 
+from plugins.zelda_ww.family import HD_ONLY_FOLDER, SHARED_FOLDER
 from . import disc
 from .dol import DolResources
 from .tag_catalog import COLOR_NAMES, COLOR_TABLE, WW_CATALOG
@@ -185,6 +186,58 @@ class GameRules(TwilightPrincessRules):
         """The GameCube and the HD project share their messages: copy the edit to the other one."""
         from plugins.zelda_ww.family import sync_after_save
         sync_after_save(project_dir)
+
+    def _is_family_project(self) -> bool:
+        """The open project is a Wind Waker family project: its folder has a ``family.json``, or (a member's copy of
+        it, which has none) its source folder holds the "Shared" or "HD only" message folders. Both answers are kept
+        for one project object (one project load): a sync asks once per file. While no project object exists (the
+        wizard is still making the folders) nothing is kept, so a later question sees the new ``family.json``.
+        ponytail: a ``family.json`` written after the project object exists is seen when the project is reopened."""
+        manager = getattr(getattr(self, "mw", None), "project_manager", None)
+        folder = str(getattr(manager, "project_dir", "") or "")
+        project = getattr(manager, "project", None)
+        source = str((getattr(project, "metadata", None) or {}).get("source_path") or "")
+        seen = getattr(self, "_family_seen", None)
+        if seen is not None and project is not None and seen[:2] == (folder, source) and seen[2] is project:
+            return seen[3]
+        from plugins.zelda_ww.family import family_config
+        try:
+            found = family_config(folder) is not None
+        except (OSError, ValueError, KeyError):
+            found = False
+        found = found or bool(source) and any((Path(source) / name).is_dir() for name in (SHARED_FOLDER, HD_ONLY_FOLDER))
+        if project is not None:
+            self._family_seen = (folder, source, project, found)
+        return found
+
+    def includes_source_file(self, rel_path: str) -> bool:
+        """A family project's blocks are its message folders; the game's fonts and textures copied beside them
+        (``files/``, ``Font/``, ``Layout/``...) are not text."""
+        if not self._is_family_project():
+            return super().includes_source_file(rel_path)
+        return rel_path.replace("\\", "/").lower().startswith((SHARED_FOLDER.lower() + "/", HD_ONLY_FOLDER.lower() + "/"))
+
+    def _wii_u_descriptors(self, name: str) -> List[Dict[str, Any]]:
+        """The Wii U (Wind Waker HD) descriptors of the zelda_ww plugin, for a family project that holds those files."""
+        import json
+        path = Path(__file__).resolve().parent.parent / "zelda_ww" / name
+        return json.loads(path.read_text(encoding="utf-8")) if self._is_family_project() and path.is_file() else []
+
+    def get_font_sources(self) -> List[Dict[str, Any]]:
+        """The GameCube fonts, and in a family project the Wii U fonts too."""
+        return super().get_font_sources() + self._wii_u_descriptors("font_sources.json")
+
+    def get_texture_sources(self) -> List[Dict[str, Any]]:
+        """The GameCube textures, and in a family project the Wii U textures too."""
+        return super().get_texture_sources() + self._wii_u_descriptors("texture_sources.json")
+
+    def get_asset_search_roots(self, project_dir: str) -> List[Any]:
+        """A family project: the GameCube and Wii U game trees named by ``family.json``. Another project: none."""
+        from plugins.zelda_ww.family import asset_search_roots
+        try:
+            return asset_search_roots(project_dir)
+        except (OSError, ValueError, KeyError):
+            return []
 
     def prepare_save_context(self, context) -> None:
         """The banner and an MSBT are written over their current file; a BMG as the Twilight Princess rules do it."""

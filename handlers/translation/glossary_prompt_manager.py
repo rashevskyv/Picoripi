@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
+from core.glossary.series import newest_glossary_in
 from core.translation.prompt_files import load_merged_prompts
 from utils.constants import plugins_root, translation_prompts_dir, user_plugin_dir
 from utils.logging_utils import log_debug
@@ -103,19 +104,6 @@ class GlossaryPromptManager:
         except (TypeError, ValueError):
             return None
 
-    @staticmethod
-    def _newest_glossary_in(directory: Path) -> Optional[Path]:
-        """Existing glossary file in ``directory``; the newer one if both exist."""
-        json_p = directory / "glossary.json"
-        md_p = directory / "glossary.md"
-        if json_p.exists() and md_p.exists():
-            return md_p if md_p.stat().st_mtime > json_p.stat().st_mtime else json_p
-        if json_p.exists():
-            return json_p
-        if md_p.exists():
-            return md_p
-        return None
-
     def _resolve_glossary_path(self, plugin_name: Optional[str]) -> Optional[Path]:
         """Resolve the glossary path for the open project.
 
@@ -130,7 +118,7 @@ class GlossaryPromptManager:
         project_dir = self._project_dir()
         if project_dir is None:
             return None
-        return self._newest_glossary_in(project_dir) or (project_dir / "glossary.json")
+        return newest_glossary_in(project_dir) or (project_dir / "glossary.json")
 
     # ── Public: load prompts (cached) ───────────────────────────────────
 

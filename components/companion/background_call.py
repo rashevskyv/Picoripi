@@ -34,15 +34,21 @@ def run_companion_call(
     call: Callable[[Callable[[], bool]], Any],
     on_result: Callable[[Any], None],
     label: Optional[str] = None,
+    title: Optional[str] = None,
+    keep_result: Optional[Callable[[], bool]] = None,
+    on_cancel: Optional[Callable[[], None]] = None,
 ) -> CompanionCallWorker:
     """Start ``call`` in the background; ``on_result(result)`` runs on the GUI thread unless the user cancelled.
 
     ``call`` receives a ``cancelled()`` callable to pass on to the Companion client.
+    ``keep_result()`` is asked when the user cancels: true means the work is past the point of no return, the
+    window shows "Finishing…" without a Cancel button and the result is still reported. ``on_cancel()`` runs when
+    a cancel really stops the call (no result will come).
     Nobody has to hold the returned worker: it keeps itself alive until it ends.
     """
     worker = CompanionCallWorker(call)
     progress = QProgressDialog(label or tr("Contacting Companion server…"), tr("Cancel"), 0, 0, parent)
-    progress.setWindowTitle(tr("Companion Sync"))
+    progress.setWindowTitle(title or tr("Companion Sync"))
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     settled = []
@@ -57,7 +63,14 @@ def run_companion_call(
     def cancel():
         if settled:
             return
+        if keep_result is not None and keep_result():
+            progress.setLabelText(tr("Finishing…"))      # Qt hid the window on Cancel; the work goes on
+            progress.setCancelButton(None)
+            progress.show()
+            return
         settled.append(True)
+        if on_cancel is not None:
+            on_cancel()
         safe_shutdown_thread(worker, worker, timeout_ms=300)
 
     worker.finished_with_result.connect(finish)
