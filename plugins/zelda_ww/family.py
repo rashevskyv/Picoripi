@@ -242,6 +242,15 @@ def push_base(family: FamilyScan, store: dict, translation_root: Path) -> Tuple[
     return _write_gc_archives(family, translation_root, changed, always=True), warnings
 
 
+def hd_tokens(uid: str, text: str) -> list:
+    """HD tokens of an editor text. A GameCube ``{escape:..}`` code left in it would be printed on screen: refuse."""
+    tokens = from_editor(text)
+    leaked = [m.group(0) for t in tokens if isinstance(t, str) for m in ft.GC_ESCAPE.finditer(t)]
+    if leaked:
+        raise ValueError(f"{uid}: GameCube codes would be shown as text in the HD game: {' '.join(leaked)}")
+    return tokens
+
+
 def write_hd_output(family: FamilyScan, store: dict, translation_root: Path, out: Path) -> Tuple[int, List[str]]:
     """Write every HD MSBT file for the game: linked messages from the family text (HD tags), HD-only messages from
     the project's "HD only" subset. Unchanged files are written as they are. Returns (files written, warnings)."""
@@ -275,7 +284,7 @@ def write_hd_output(family: FamilyScan, store: dict, translation_root: Path, out
             if text is None or text == to_editor(tokens):
                 new_tokens.append(tokens)
                 continue
-            new_tokens.append(from_editor(text))
+            new_tokens.append(hd_tokens(uid, text))
             changed = True
         if changed:
             atomic_write_bytes(out / path.name, msbt.build(new_tokens))

@@ -2,8 +2,11 @@
 
 Synthetic texts only; the real files are checked in test_family_real.py.
 """
+import pytest
+
 from plugins.common.msbt import Tag
 from plugins.zelda_ww import family_tags as ft
+from plugins.zelda_ww.family import hd_tokens
 from plugins.zelda_ww.tags import render_tag
 
 WAIT_10 = "{escape:0:0007000a}"
@@ -75,6 +78,12 @@ def test_derive_gives_each_hd_tag_to_one_gc_tag():
     pairs += [("x{escape:0:0009}", "x[InstanceDispStart]")] * 4   # the HD tag is taken by the first, stronger pair
     result = ft.derive(pairs)
     assert len(set(result["gc_to_hd"].values())) == len(result["gc_to_hd"])
+
+
+def test_hd_output_refuses_a_gamecube_code_that_would_print_as_text():
+    assert hd_tokens("m#1", "[Cyan]hi")[1] == "hi"
+    with pytest.raises(ValueError, match=r"m#1.*\{escape:255:000005\}"):
+        hd_tokens("m#1", "{escape:255:000005}hi")
 
 
 def test_render_of_a_wait_tag_matches_the_editor_form():
