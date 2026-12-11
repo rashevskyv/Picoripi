@@ -1477,9 +1477,10 @@ def test_the_quiet_get_skips_unsaved_changes_and_blocked_moments(automatic, monk
 
     assert member.data_processor.calls == [] and store.read_base(member.project_dir).revision == 1
     member.data_store.unsaved_changes = False
-    monkeypatch.setattr(member.shared_auto, "blocked", lambda: True)           # a dialog is open
+    monkeypatch.setattr(member.shared_auto, "blocked", lambda: True)           # a dialog is open, a project loads
     member.shared_auto._poll()
     assert member.data_processor.calls == [] and store.read_base(member.project_dir).revision == 1
+    assert member.shared_auto._open_timer.isActive()        # a blocked check tries again soon, not in five minutes
 
 
 def test_the_quiet_get_never_opens_the_conflict_window_it_marks_the_button(automatic, monkeypatch):
@@ -1509,6 +1510,7 @@ def test_the_owner_sees_the_number_of_proposals_and_the_toolbar_follows_the_proj
     assert owner.shared_auto.pending == 2
     assert owner.shared_auto.buttons["review"].text() == "To Review (2)" and owner.shared_auto.buttons["review"].isVisible()
     assert not member.shared_auto.buttons["review"].isVisible()
+    assert not owner.shared_auto.buttons["send"].isVisible()          # the owner has nothing to send
     owner.project_manager = None
     menu.refresh(owner)
     assert owner.shared_auto.toolbar.isHidden() and not owner.shared_auto._get_timer.isActive()

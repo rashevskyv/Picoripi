@@ -147,6 +147,7 @@ class AutoSync(QObject):
         for name, action in self.buttons.items():
             action.setEnabled(menu_actions[name].isEnabled())
         self.buttons["review"].setVisible(self.role in REVIEW_ROLES)
+        self.buttons["send"].setVisible(self.role not in ("owner", "observer"))     # they have nothing to send
         self.buttons["review"].setText(tr("To Review ({count})").format(count=self.pending or 0)
                                        if self.pending else tr("To Review"))
         self.buttons["get"].setText(tr("Get (conflicts)") if getattr(self.mw, "shared_get_attention", False)
@@ -214,9 +215,12 @@ class AutoSync(QObject):
     # ------------------------------------------------------------ Get and the review count on a timer
     def _poll(self) -> None:
         folder = self._shared_dir()
-        if folder is None or self.blocked() or (self._worker is not None and not sip.isdeleted(self._worker)
-                                                and self._worker.isRunning()):
-            return                                        # the next tick tries again
+        if folder is None:
+            return
+        if self.blocked() or (self._worker is not None and not sip.isdeleted(self._worker)
+                              and self._worker.isRunning()):
+            self._open_timer.start(OPEN_CHECK_MS)         # busy now (a project still loading): try again soon
+            return
         unsaved = bool(getattr(getattr(self.mw, "data_store", None), "unsaved_changes", False))
         snapshot, names = take_snapshot(self.mw)
         may_get = self.get_on
