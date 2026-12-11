@@ -41,6 +41,7 @@ class Rejection:
     key: Key
     text_hash: str
     reason: str = ""
+    edited: bool = False            # the owner took the row with an edit: the member gets the shared text, no conflict
 
 
 @dataclass
@@ -279,11 +280,15 @@ def _rejection(item: Any) -> Optional[Rejection]:
     if not (isinstance(item, dict) and _str(item.get("file")) and _str(item.get("block")) and _row(item.get("row"))
             and _hash(item.get("text_hash"))):
         return None
-    return Rejection((item["file"], item["block"], item["row"]), item["text_hash"], str(item.get("reason") or ""))
+    return Rejection((item["file"], item["block"], item["row"]), item["text_hash"], str(item.get("reason") or ""),
+                     item.get("edited") is True)
 
 
 def _rejection_json(r: Rejection) -> Dict[str, Any]:
-    return {"file": r.key[0], "block": r.key[1], "row": r.key[2], "text_hash": r.text_hash, "reason": r.reason}
+    out = {"file": r.key[0], "block": r.key[1], "row": r.key[2], "text_hash": r.text_hash, "reason": r.reason}
+    if r.edited:
+        out["edited"] = True                         # written only when set: files without it stay as they were
+    return out
 
 
 def read_reviews(repo: Any) -> Dict[str, List[Rejection]]:
@@ -310,6 +315,15 @@ def write_reviews(repo: Any, reviews: Dict[str, List[Rejection]]) -> None:
     for login, rejected in reviews.items():
         _write(Path(repo) / "reviews" / f"{sanitize_login(login)}.json",
                {"rejected": [_rejection_json(r) for r in rejected]})
+
+
+def inbox_is_current(repo: Any, login: str, inbox: Dict[str, Any]) -> bool:
+    """``inbox/<login>.json`` already holds exactly ``inbox`` (a quiet Send then writes nothing)."""
+    try:
+        text = (Path(repo) / "inbox" / f"{sanitize_login(login)}.json").read_text(encoding="utf-8")
+        return json.loads(text) == inbox
+    except (OSError, ValueError):
+        return False
 
 
 def write_inbox(repo: Any, login: str, inbox: Dict[str, Any]) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 try:
     from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QLabel, QComboBox, QSpinBox, QPushButton
-    from PyQt6.QtCore import Qt, QRect, qInstallMessageHandler
+    from PyQt6.QtCore import Qt, QRect, qInstallMessageHandler, pyqtSignal
 except ImportError as qt_error:    # a broken Qt install: say what to try, then fail as before
     from utils.qt_import_hint import hint_for
     sys.stderr.write(hint_for(qt_error))
@@ -161,6 +161,7 @@ class MainWindow(QMainWindow):
     is_undoing_paste = StateProperty(AppState.UNDOING_PASTE)
     is_auto_fixing = StateProperty(AppState.AUTO_FIXING)
 
+    project_saved = pyqtSignal()        # a save of the project's files succeeded (GUI thread)
 
 
     @property

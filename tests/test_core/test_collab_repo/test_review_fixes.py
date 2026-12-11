@@ -120,11 +120,11 @@ def test_accept_with_an_edit_loop(tmp_path):
     listing = review(owner, repo)
     assert listing.items == [] and listing.already_rejected == 1          # P is not shown again
     plan = plan_get(member, repo)
-    assert [(c.pc, c.phone) for c in plan.conflicts] == [("P", "E")]      # the normal rules
-    assert [r.reason for r in plan.rejected] == ["Accepted with an edit."]
-    assert merge.finish_get(plan, [plan.conflicts[0].key]).apply == [(1, 0, "E")]
-    get(member, repo)                                    # keeps P
-    assert member.text(EXTRA, 0) == "P" and send(member, repo)["changes"] == []
+    assert plan.conflicts == [] and plan.edited == 1 and plan.rejected == []     # not a conflict, not a rejection
+    result = merge.finish_get(plan, [])
+    assert result.apply == [(1, 0, "E")] and "1 accepted with an edit" in merge.get_message(plan, result)
+    get(member, repo)                                    # takes the edit
+    assert member.text(EXTRA, 0) == "E" and send(member, repo)["changes"] == []
     assert store.read_decisions(owner.dir).rejected == {}
 
 

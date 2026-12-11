@@ -241,6 +241,9 @@ class AppActionHandler(BaseHandler):
                 project_actions = getattr(self.mw, 'project_action_handler', None)
                 if project_actions is not None:
                     project_actions.record_project_counts()
+                saved = getattr(self.mw, 'project_saved', None)
+                if saved is not None:
+                    saved.emit()       # on the GUI thread: this slot runs where it was connected
 
             if on_finished_callback:
                 on_finished_callback(success, warnings, errors)

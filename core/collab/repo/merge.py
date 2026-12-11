@@ -35,15 +35,21 @@ class GetPlan:
     rejected: List[Rejection]                        # own changes the owner rejected (still in the project)
     unknown: int                                     # shared rows this project does not have
     base: Base                                       # base.json after the Get
+    edited_rows: List[Tuple[int, int, str]] = field(default_factory=list)   # owner's edit of own change: taken, no conflict
+
+    @property
+    def edited(self) -> int:
+        return len(self.edited_rows)
 
 
 @dataclass
 class GetResult:
-    apply: List[Tuple[int, int, str]]
+    apply: List[Tuple[int, int, str]]                # take, then edited rows, then the replaced conflicts
     base: Base
     taken: int
     kept: int                                        # conflicts decided "keep mine"
     replaced: int                                    # conflicts decided "take the shared text"
+    edited: int = 0                                  # accepted with an edit
 
 
 def plan_get(snapshot: RowsSnapshot, index: RowIndex, collab: Dict[str, Any], main: Rows, base: Base,
@@ -71,21 +77,30 @@ def plan_get(snapshot: RowsSnapshot, index: RowIndex, collab: Dict[str, Any], ma
     sorted_ = sort_phone_edits(pending, snapshot)
     taken = {(b, s) for b, s, _t in sorted_.take}
     accepted = sum(1 for p in pending if p["key"] in sorted_.resolved and (p["block"], p["string"]) not in taken)
-    rejected = []
+    rejected, edited_keys = [], set()
     for r in rejections:
         pos = index.keys.get(r.key)
         if pos and text_hash(value_at(snapshot, *pos), original_at(snapshot, *pos)) == r.text_hash:
-            rejected.append(r)
-    return GetPlan(sorted_.take, sorted_.conflicts, accepted, rejected, unknown + sorted_.unknown,
-                   Base(collab["revision"], store.main_values(main)))
+            if r.edited:
+                edited_keys.add(key_string(*r.key))
+            else:
+                rejected.append(r)
+    conflicts, edited_rows = [], []
+    for c in sorted_.conflicts:                      # the owner's edit of the member's own text is not a conflict
+        if c.key in edited_keys:
+            edited_rows.append((c.block, c.string, c.phone))
+        else:
+            conflicts.append(c)
+    return GetPlan(sorted_.take, conflicts, accepted, rejected, unknown + sorted_.unknown,
+                   Base(collab["revision"], store.main_values(main)), edited_rows)
 
 
 def finish_get(plan: GetPlan, take_theirs: Iterable[str]) -> GetResult:
     """``take_theirs``: keys (``StringConflict.key``) the user decided to replace. Others keep the user's text."""
     chosen = set(take_theirs)
     replaced = [(c.block, c.string, c.phone) for c in plan.conflicts if c.key in chosen]
-    return GetResult(plan.take + replaced, plan.base, len(plan.take),     # taken: rows the member had not changed
-                     len(plan.conflicts) - len(replaced), len(replaced))
+    return GetResult(plan.take + plan.edited_rows + replaced, plan.base, len(plan.take),   # taken: rows not changed
+                     len(plan.conflicts) - len(replaced), len(replaced), plan.edited)
 
 
 def base_after_get(result: GetResult, old: Base, skipped: Iterable[Key]) -> Base:
@@ -102,9 +117,10 @@ def base_after_get(result: GetResult, old: Base, skipped: Iterable[Key]) -> Base
 def get_message(plan: GetPlan, result: GetResult) -> str:
     return tr("Got revision {revision}: {taken} texts taken, {kept} conflicts kept as yours, "
               "{replaced} replaced by the shared text, {accepted} of your changes accepted, "
+              "{edited} accepted with an edit, "
               "{rejected} rejected, {unknown} rows skipped (not in this project).").format(
         revision=plan.base.revision, taken=result.taken, kept=result.kept, replaced=result.replaced,
-        accepted=plan.accepted, rejected=len(plan.rejected), unknown=plan.unknown)
+        accepted=plan.accepted, edited=result.edited, rejected=len(plan.rejected), unknown=plan.unknown)
 
 
 # ------------------------------------------------------------------ Send
@@ -201,7 +217,7 @@ def accepted_with_edit(decisions: Decisions, item: ReviewItem) -> None:
     """The owner accepts proposal ``item`` as an edited text: the proposal itself is recorded as rejected, so the
     next review does not show it again and the member's Get reports why. Apply the edited text yourself."""
     store.add_rejections(decisions.rejected, item.login,
-                         [Rejection(item.key, item.text_hash, tr("Accepted with an edit."))])
+                         [Rejection(item.key, item.text_hash, tr("Accepted with an edit."), edited=True)])
 
 
 @dataclass
