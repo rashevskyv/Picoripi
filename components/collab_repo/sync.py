@@ -8,6 +8,7 @@ taken texts would look like the member's own edits at the next Send.
 from __future__ import annotations
 
 import dataclasses
+import time
 from typing import Any, Callable, List, Tuple
 
 from PyQt6.QtWidgets import QDialog
@@ -58,9 +59,19 @@ def get_skipped_message(count: int) -> str:
 def applied_result(plan: merge.GetPlan, result: merge.GetResult, skipped: List[Row]) -> merge.GetResult:
     """The Get result with ``taken`` and ``replaced`` counting only rows that were written, so the message adds up."""
     left = {(b, s) for b, s, _t, _o in skipped}
+    first = len(plan.take) + len(plan.edited_rows)
     return dataclasses.replace(
         result, taken=sum(1 for b, s, _t in plan.take if (b, s) not in left),
-        replaced=sum(1 for b, s, _t in result.apply[len(plan.take):] if (b, s) not in left))
+        edited=sum(1 for b, s, _t in plan.edited_rows if (b, s) not in left),
+        replaced=sum(1 for b, s, _t in result.apply[first:] if (b, s) not in left))
+
+
+def say(mw: Any, text: str, quiet: bool, detail: str = "", warning: bool = False) -> None:
+    """A message box, or only the status bar when the operation ran by itself (``quiet``)."""
+    if quiet:
+        tell_failure(mw, text)
+    else:
+        session.notify(mw, text, warning, detail)
 
 
 def tell_failure(mw: Any, text: str) -> None:
@@ -116,21 +127,26 @@ def get_changes(mw: Any) -> None:
     project_dir = found[1]
     flush_editor(mw)
     snapshot, names = take_snapshot(mw)
+    mw.shared_get_attention = False                  # the user is looking at it now
 
-    def work(cancelled):
-        ctx = session.load_context(project_dir)
-        index = build_index(names, snapshot.data, cancelled)
-        base = store.read_base(project_dir)                      # read once: the plan and the write use the same one
-        plan = merge.plan_get(snapshot, index, store.read_collab(ctx.repo), store.read_main(ctx.repo, cancelled),
-                              base, store.reviews_for(store.read_reviews(ctx.repo), ctx.login), cancelled)
-        return ctx, plan, base
-
-    session.run_repo_call(mw, work, lambda planned: _decide(mw, snapshot, names, *planned),
+    session.run_repo_call(mw, lambda cancelled: plan_work(project_dir, snapshot, names, cancelled),
+                          lambda planned: _decide(mw, snapshot, names, *planned),
                           tr("Reading the shared translation…"))
 
 
+def plan_work(project_dir: Any, snapshot: Any, names: BlockNames, cancelled: Callable[[], bool]):
+    """Worker: the Get plan of the member. Returns ``(context, plan, base read for the plan)``."""
+    ctx = session.load_context(project_dir)
+    index = build_index(names, snapshot.data, cancelled)
+    base = store.read_base(project_dir)                      # read once: the plan and the write use the same one
+    plan = merge.plan_get(snapshot, index, store.read_collab(ctx.repo), store.read_main(ctx.repo, cancelled),
+                          base, store.reviews_for(store.read_reviews(ctx.repo), ctx.login), cancelled)
+    return ctx, plan, base
+
+
 def _decide(mw: Any, snapshot: Any, names: BlockNames, ctx: session.Context, plan: merge.GetPlan,
-            old_base: store.Base) -> None:
+            old_base: store.Base, quiet: bool = False) -> None:
+    """Apply the plan. ``quiet``: no dialog and no box (the caller has already left out any plan with conflicts)."""
     chosen = set()
     if plan.conflicts:
         dialog = StringConflictDialog(
@@ -148,16 +164,17 @@ def _decide(mw: Any, snapshot: Any, names: BlockNames, ctx: session.Context, pla
         skipped = apply_rows(mw, rows)
     except Exception as exc:                      # the base stays where it was: the next Get tries again
         log_error(f"Shared translation: applying the shared texts failed: {exc}", exc_info=True)
-        session.notify(mw, tr("The shared texts could not be applied: {error}").format(error=exc), True)
+        say(mw, tr("The shared texts could not be applied: {error}").format(error=exc), quiet, warning=True)
         return
     base = merge.base_after_get(result, old_base, [(names[b][0], names[b][1], s) for b, s, _t, _o in skipped])
-    save_then(mw, lambda: _write_base(mw, ctx, plan, applied_result(plan, result, skipped), base, len(skipped), names),
+    save_then(mw, lambda: _write_base(mw, ctx, plan, applied_result(plan, result, skipped), base, len(skipped), names,
+                                      quiet),
               tr("The project could not be saved, so the new base (base.json) was not written. "
                  "Get Changes offers the same texts again."))
 
 
 def _write_base(mw: Any, ctx: session.Context, plan: merge.GetPlan, result: merge.GetResult, base: store.Base,
-                skipped: int, names: BlockNames) -> None:
+                skipped: int, names: BlockNames, quiet: bool = False) -> None:
     guard = session.WriteGuard()
 
     def work(cancelled):
@@ -166,7 +183,9 @@ def _write_base(mw: Any, ctx: session.Context, plan: merge.GetPlan, result: merg
 
     def done(_value: Any) -> None:
         text = merge.get_message(plan, result) + (" " + get_skipped_message(skipped) if skipped else "")
-        session.notify(mw, text, detail=rejected_details(plan, names))
+        mw.shared_last_get = (plan.base.revision, time.time())
+        say(mw, text, quiet, rejected_details(plan, names))
+        session.changed(mw)
 
     session.run_repo_call(mw, work, done, tr("Saving the new base…"), guard)
 
@@ -206,8 +225,10 @@ def _send(mw: Any, project_dir: Any) -> None:
         store.write_inbox(ctx.repo, ctx.login, inbox)
         return len(inbox["changes"])
 
-    session.run_repo_call(
-        mw, work,
-        lambda count: session.notify(mw, (tr("Sent {count} changes. They wait for the owner's decision.").format(count=count)
-                                    if count else tr("You have no changes to send."))),
-        tr("Sending your changes…"), guard)
+    def done(count: int) -> None:
+        mw.shared_last_send = time.time()
+        session.notify(mw, (tr("Sent {count} changes. They wait for the owner's decision.").format(count=count)
+                            if count else tr("You have no changes to send.")))
+        session.changed(mw)
+
+    session.run_repo_call(mw, work, done, tr("Sending your changes…"), guard)

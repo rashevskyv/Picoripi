@@ -13,7 +13,7 @@ purpose: Shared translation through a repository folder: share, join, get, send,
 
 Shared translation lets several people translate one project without a live host. It is a different mechanism from
 the [rooms](13_Working_Together.md): rooms need one running Picoripi that the others connect to, and every edit
-travels at once. Here everyone works alone and swaps changes by hand.
+travels at once. Here everyone works alone and swaps changes through the repo folder (automatically, or by hand).
 
 - The owner shares the project. Picoripi writes a **repo folder** and an **access package**.
 - A member joins with the package and the repo folder, translates, and sends the changes.
@@ -47,7 +47,7 @@ Open the project and choose **Tools → Shared Translation → Share Project…*
 | Repo folder | The folder that stands in for the repository. Empty, or one you shared before. |
 | Translation repository, Patch repository 1, Patch repository 2 | Addresses of the future repositories. Free text; stored in `collab.json`. |
 | Members | One row per person: **Login** and **Role**. The first row is you, the owner. **Add member**, **Remove member**. |
-| Fonts and textures | One line per font or texture of the game: **in the project**, **outside the project**, **missing**, **differs from the game folder** or **is a link, not a file**. **Copy into the Project** copies the files that are not in the project into its source folder. **Update from the Game Folders** replaces the project's copies that differ from the game folders. **Find in Folder…** takes a folder where you keep the game's files (and, if you have one, a folder with the translated copies) and copies from there. |
+| Fonts and textures | One line when all is well: "All 31 fonts and textures are in the project." Otherwise a summary ("3 of 31 need attention") and a table of only the files with a problem: **outside the project**, **missing**, **differs from the game folder** or **is a link, not a file**. **Copy into the Project** copies the files that are not in the project into its source folder. **Update from the Game Folders** replaces the project's copies that differ from the game folders. **Find in Folder…** takes a folder where you keep the game's files (and, if you have one, a folder with the translated copies) and copies from there. |
 
 Press **Create Package…** and choose a `.zip` name. Picoripi saves the project first; if the save fails, nothing is
 written. Then it checks the repo folder. The folder must be empty (or missing), or already be a repo folder of this
@@ -125,7 +125,7 @@ Choose **Tools → Shared Translation → To Review…**. The window reads every
 - **Accept** puts the proposal into your project (one undo step). A row that changed in your project meanwhile is left
   alone and reported; the message counts only the rows that were written.
 - **Reject…** asks for a reason. The member sees it at the next **Get Changes**.
-- **Edit…** lets you change the text, then accepts it. The member sees "Accepted with an edit." The decision is kept only
+- **Edit…** lets you change the text, then accepts it. The member's Get takes your text and counts it as "accepted with an edit" (not a conflict, not a rejection). The decision is kept only
   when the text was written; a row that changed meanwhile records nothing.
 - A proposal that equals your text, or that you rejected before, is not listed. The status line counts both.
 
@@ -161,11 +161,32 @@ second request is refused with a message.
 
 The message after Get counts the rows taken, the conflicts kept and replaced (only rows that were written), and rows
 skipped because they are not in your project. It also says how many of your changes the owner **accepted** (the shared text now equals yours) and
-how many were **rejected**, and it lists each rejected row with the owner's reason. A rejected text stays in your
-project; change it and Send again.
+how many were **accepted with an edit** and how many were **rejected**, and it lists each rejected row with the owner's
+reason. A row the owner accepted with **Edit…** takes the owner's text without a conflict window. A rejected text stays
+in your project; change it and Send again.
 
 Get is refused when the game text of your project differs from the shared one (a different dump).
 Ask the owner for a new package.
+
+### Automatic send and get
+
+The menu has two switches, both on by default and remembered between runs:
+
+- **Send Changes on Save.** About 3 seconds after every successful save of a shared project, a translator or moderator
+  sends the changes quietly, as **Send My Changes** does, but without a message box and without saving again. The status
+  bar says "Sent 3 changes." Nothing is shown when nothing changed. The owner and observers never send.
+- **Get Changes Automatically (every 5 minutes).** One quiet check runs about 5 seconds after a shared project opens,
+  then every 5 minutes (owner excluded). It is skipped while the project has unsaved changes, another shared-translation
+  operation or a save runs, or a dialog is open; the next check tries again. New texts without conflicts are taken at once and
+  the status bar says so. If a row would conflict, nothing is changed: the **Get** button shows "Get (conflicts)" and the
+  status bar asks you to press it, which opens the usual conflict window.
+
+Both run in the background and never write while Get is between its save and its new base, so a text just taken is never
+sent as your own change.
+
+A **Shared Translation toolbar** shows while the open project is shared: **Send**, **Get** and, for the owner and
+moderators, **To Review (3)** with the number of proposals that wait. The owner's count is refreshed by the same 5-minute
+check. A small label shows the time of the last send and the last revision you got.
 
 ## Roles
 
@@ -200,13 +221,10 @@ new project folder. Use the same member login in both places.
 
 ## Limits
 
-- The repo folder has to be reachable by hand. There is no GitHub sign-in, no web page and no automatic sync yet.
+- The repo folder has to be reachable (a shared disk or a synced folder). There is no GitHub sign-in and no web page yet.
 - Comments, votes and glossary proposals are not part of shared translation yet. Rooms still have comments.
-- Two people on an N64 project need ROM files with the same name; otherwise Get is refused.
-- Fonts and text textures outside the project's source folder travel only in an extra folder you add in Share.
 - The glossary is copied into the member's project when the package is made. Later glossary changes do not follow.
 - The list of rejections only grows. A moderator's approvals are sent again with every Send.
-- The toolbar shows no counters of new or own changes.
 - A member's own ROM build for co-authors is a later stage.
 
 <!-- wiki-nav -->

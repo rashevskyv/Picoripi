@@ -7,10 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import Qt, QThread
-from PyQt6.QtWidgets import QDialog, QWidget
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtWidgets import QDialog, QStatusBar, QWidget
 
-from components.collab_repo import join_dialog, menu, review_window, session, share_dialog, sync
+from components.collab_repo import auto, join_dialog, menu, review_window, session, share_dialog, sync
 from core.collab.repo import merge, store
 from core.collab.repo.rows import BlockNames, Cancelled, build_index, take_snapshot, text_hash
 from core.project_models import Project
@@ -28,6 +28,7 @@ class _Store:
         self.data = [list(b) for b in ORIGINALS]
         self.edited_file_data = [[None] * len(b) for b in ORIGINALS]
         self.edited_data = {}
+        self.unsaved_changes = False
         self.block_names = {str(i): name for i, (_f, name) in enumerate(NAMES)}
         self.physical_block_idx = -1
 
@@ -60,6 +61,8 @@ class _Saver:
     def save_data_action(self, ask_confirmation=True, on_finished_callback=None):
         self.calls += 1
         self.base_at_save.append(store.read_base(self.window.project_dir).revision)
+        if self.ok:
+            self.window.project_saved.emit()           # as the app's save does, before it calls the callback
         on_finished_callback(self.ok)
         return self.ok
 
@@ -76,8 +79,16 @@ class _Navigation:
 class Window(QWidget):
     """The parts of the main window the shared-translation code reads."""
 
+    project_saved = pyqtSignal()
+
+    def statusBar(self):
+        if self._bar is None:
+            self._bar = QStatusBar(self)
+        return self._bar
+
     def __init__(self, folder: Path):
         super().__init__()
+        self._bar = None
         self.project_dir = folder
         folder.mkdir(parents=True, exist_ok=True)
         self.data_store = _Store()
@@ -101,6 +112,16 @@ class Window(QWidget):
 
     def edit(self, where, row, text):
         self.data_store.edited_data[(NAMES.index(where), row)] = text
+
+
+@pytest.fixture(autouse=True)
+def app_settings(monkeypatch):
+    """The two switches are read from and written to a dict, never to the user's settings file."""
+    from handlers import collab_handler
+    stored = {}
+    monkeypatch.setattr(collab_handler, "load_settings", lambda: dict(stored))
+    monkeypatch.setattr(collab_handler, "save_settings", lambda **values: stored.update(values))
+    return stored
 
 
 @pytest.fixture
@@ -477,8 +498,10 @@ def test_the_menu_enables_what_the_project_allows(qtbot, tmp_path, said):
     menu.install_menu(window, tools)
     enabled = lambda: {name: a.isEnabled() for name, a in window.shared_actions.items()}  # noqa: E731
     assert enabled() == {"share": True, "join": True, "get": False, "send": False, "review": False}
-    assert [a.text() for a in window.shared_menu.actions()] == [
-        "Share Project…", "Join a Translation…", "Get Changes", "Send My Changes", "To Review…"]
+    assert [a.text() for a in window.shared_menu.actions() if a.text()] == [
+        "Share Project…", "Join a Translation…", "Get Changes", "Send My Changes", "To Review…",
+        "Send Changes on Save", "Get Changes Automatically (every 5 minutes)"]
+    assert all(a.isChecked() for a in window.shared_switches.values())
 
     store.write_config(window.project_dir, str(tmp_path / "repo"), "boss")
     menu.refresh(window)
@@ -580,7 +603,8 @@ def test_get_writes_the_base_only_after_a_successful_save(world):
     sync.get_changes(world.member)
 
     assert world.member.saver.calls == 1 and store.read_base(world.member.project_dir).revision == 1
-    assert "could not be saved" in world.said[-1] and "base.json" in world.said[-1]
+    bar = world.member.statusBar().currentMessage()
+    assert "could not be saved" in bar and "base.json" in bar
     world.member.saver.ok = True
     sync.get_changes(world.member)                     # the texts are in memory: nothing new to take, base moves
     assert store.read_base(world.member.project_dir).revision == 2 and world.member.saver.base_at_save[-1] == 1
@@ -591,7 +615,7 @@ def test_publish_and_create_package_save_the_project_first_and_stop_when_it_fail
     world.owner.saver.ok = False
 
     window.publish_button.click()
-    assert store.read_collab(world.repo)["revision"] == 1 and "could not be saved" in world.said[-1]
+    assert store.read_collab(world.repo)["revision"] == 1 and "could not be saved" in world.owner.statusBar().currentMessage()
 
     fresh = Window(world.tmp / "fresh")
     qtbot.addWidget(fresh)
@@ -1123,7 +1147,7 @@ def test_send_saves_the_project_first_and_stops_when_that_fails(world):
     sync.send_changes(world.member)
 
     assert world.member.saver.calls == 1 and not (world.repo / "inbox" / "olena.json").exists()
-    assert world.said[-1] == "The project could not be saved, so nothing was sent."
+    assert world.member.statusBar().currentMessage() == "The project could not be saved, so nothing was sent."
     world.member.saver.ok = True
     sync.send_changes(world.member)
     assert world.member.saver.calls == 2 and "Sent 1 changes" in world.said[-1]
@@ -1204,7 +1228,8 @@ def test_share_lists_the_game_files_copies_them_in_and_the_member_is_told_what_i
     asked = []
     monkeypatch.setattr(session, "confirm", lambda parent, text: asked.append(text) or False)
 
-    assert dialog.assets.item(0).text() == "Dialogue font — missing"
+    assert dialog.assets_table.item(0, 0).text() == "Dialogue font" and dialog.assets_table.item(0, 1).text() == "missing"
+    assert dialog.assets_summary.text() == "1 of 1 fonts and textures need attention."
     dialog.create()
     assert "1 fonts or textures" in asked[0] and not target.exists()        # declined: nothing was created
 
@@ -1212,7 +1237,7 @@ def test_share_lists_the_game_files_copies_them_in_and_the_member_is_told_what_i
 
     assert (tmp_path / "owner" / "src" / "Font" / "a.bffnt").read_bytes() == b"font"
     assert "Copied 1 files" in said[-1]
-    assert dialog.assets.item(0).text() == "Dialogue font — in the project"
+    assert dialog.assets_summary.text() == "✓ All 1 fonts and textures are in the project." and dialog.assets_table.isHidden()
     asked.clear()
     monkeypatch.setattr(session, "confirm", lambda parent, text: True)
     dialog.create()
@@ -1258,7 +1283,7 @@ def test_create_checks_the_files_itself_and_update_replaces_a_stale_copy(qtbot, 
     dialog.update_assets()
 
     assert mine.read_bytes() == b"font-2" and "Replaced 1 files" in said[-1]
-    assert dialog.assets.item(0).text() == "Dialogue font — in the project"
+    assert dialog.assets_summary.text() == "✓ All 1 fonts and textures are in the project." and dialog.assets_table.isHidden()
 
 
 def test_update_leaves_the_translation_of_a_text_block_alone(qtbot, tmp_path, said, monkeypatch):
@@ -1281,7 +1306,7 @@ def test_update_leaves_the_translation_of_a_text_block_alone(qtbot, tmp_path, sa
     dialog.update_assets()
 
     assert mine.read_bytes() == b"owner-text" and "same as in the game folders" in said[-1]
-    assert dialog.assets.item(0).text() == "Dialogue font — in the project"
+    assert dialog.assets_summary.text() == "✓ All 1 fonts and textures are in the project." and dialog.assets_table.isHidden()
 
 
 def test_the_update_message_names_replaced_failed_and_stopped(qtbot, tmp_path, said):
@@ -1308,3 +1333,182 @@ def test_only_the_changed_settings_are_written_and_a_bad_file_is_a_refusal(tmp_p
     with pytest.raises(session.RepoError):
         session.write_project_settings(tmp_path, {"fonts_dir_path": "x"})
     assert path.read_text(encoding="utf-8") == "{broken"
+
+
+# ------------------------------------------------------------------ accepted with an edit
+
+def test_an_edited_rejection_is_written_only_when_set_and_old_files_read_as_not_edited(tmp_path):
+    key = ("f", "b", 3)
+    store.write_reviews(tmp_path, {"olena": [store.Rejection(key, "a" * 16, "no"),
+                                             store.Rejection(("f", "b", 4), "b" * 16, "", True)]})
+    raw = json.loads((tmp_path / "reviews" / "olena.json").read_text(encoding="utf-8"))["rejected"]
+    assert "edited" not in raw[0] and raw[1]["edited"] is True
+    read = store.read_reviews(tmp_path)["olena"]
+    assert [r.edited for r in read] == [False, True]
+
+
+def test_an_owner_edit_reaches_the_member_as_accepted_with_an_edit_not_a_conflict(world, monkeypatch):
+    world.member.edit(NAMES[0], 0, "Моє")
+    sync.send_changes(world.member)
+    sent = json.loads((world.repo / "inbox" / "olena.json").read_text(encoding="utf-8"))["changes"][0]
+    key = (sent["file"], sent["block"], sent["row"])
+    decisions = store.Decisions()
+    store.add_rejections(decisions.rejected, "olena", [store.Rejection(key, text_hash("Моє", "Hello"), "", True)])
+    world.owner.edit(NAMES[0], 0, "Моє!")
+    core_publish(world.owner, world.repo, decisions=decisions)
+    monkeypatch.setattr(sync, "StringConflictDialog", lambda *a, **k: pytest.fail("a conflict window opened"))
+
+    sync.get_changes(world.member)
+
+    assert world.member.data_processor.calls == [(0, 0, "Моє!", "SHARED_TRANSLATION")]
+    assert "1 accepted with an edit" in world.said[-1] and "0 rejected" in world.said[-1]
+    assert "1 texts taken" not in world.said[-1] and "0 texts taken" in world.said[-1]
+
+
+# ------------------------------------------------------------------ automatic send, get and the toolbar
+
+@pytest.fixture
+def automatic(world, monkeypatch):
+    """Both windows with the menu and toolbar installed; the send delay is short so a test does not wait."""
+    from PyQt6.QtWidgets import QMenu
+    monkeypatch.setattr(auto, "SEND_DELAY_MS", 5)
+    for window in (world.owner, world.member):
+        menu.install_menu(window, QMenu(window))
+    return world
+
+
+def _inbox(world, login="olena"):
+    path = world.repo / "inbox" / f"{login}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def test_a_save_sends_the_members_changes_quietly(automatic, qtbot):
+    member = automatic.member
+    member.edit(NAMES[0], 0, "Привіт")
+
+    member.saver.save_data_action(False, lambda ok: None)
+
+    qtbot.waitUntil(lambda: _inbox(automatic) is not None, timeout=3000)
+    assert [c["text"] for c in _inbox(automatic)["changes"]] == ["Привіт"]
+    assert automatic.said == []                                        # no message box
+    assert member.statusBar().currentMessage() == "Sent 1 changes."
+    assert "Sent " in member.shared_auto.label.text()
+
+
+def test_a_blocked_send_tries_again_and_a_switch_turns_it_off(automatic, qtbot, monkeypatch, app_settings):
+    member = automatic.member
+    member.edit(NAMES[0], 0, "Привіт")
+    asked = []
+    real = member.shared_auto.blocked
+    monkeypatch.setattr(member.shared_auto, "blocked", lambda: asked.append(1) or len(asked) < 3 or real())
+
+    member.saver.save_data_action(False, lambda ok: None)
+
+    qtbot.waitUntil(lambda: _inbox(automatic) is not None, timeout=3000)
+    assert len(asked) >= 3
+    member.shared_switches["shared_auto_send"].setChecked(False)
+    assert app_settings["shared_auto_send"] is False
+    member.edit(NAMES[0], 1, "Ще")
+    member.saver.save_data_action(False, lambda ok: None)
+    assert not member.shared_auto._send_timer.isActive()
+
+
+@pytest.mark.parametrize("who, login", [("owner", "boss"), ("watcher", "watcher")])
+def test_an_owner_and_an_observer_never_send_on_save(automatic, qtbot, tmp_path, who, login):
+    window = automatic.owner if who == "owner" else make(qtbot, tmp_path, who, automatic.repo, login)
+    if who != "owner":
+        from PyQt6.QtWidgets import QMenu
+        menu.install_menu(window, QMenu(window))
+    window.edit(NAMES[0], 1, "Нічого")
+
+    window.shared_auto._send_due()                                    # as if the timer fired
+
+    assert _inbox(automatic, login) is None and window.shared_auto.role is not None
+    window.saver.save_data_action(False, lambda ok: None)
+    assert not window.shared_auto._send_timer.isActive()
+
+
+def test_a_send_that_meets_a_get_between_its_save_and_its_base_waits(automatic, monkeypatch):
+    """Get saves, then writes base.json. A send in between would send the taken text as the member's own."""
+    automatic.owner.edit(NAMES[0], 0, "Привіт")
+    core_publish(automatic.owner, automatic.repo)
+    member, seen = automatic.member, []
+    real_save = member.saver.save_data_action
+
+    def save(ask_confirmation=True, on_finished_callback=None):
+        def finished(ok):
+            member.shared_auto._send_due()                           # the timer fires right after the save
+            seen.append(_inbox(automatic))
+            on_finished_callback(ok)
+        return real_save(ask_confirmation, finished)
+    member.saver.save_data_action = save
+
+    sync.get_changes(member)
+
+    assert seen == [None]                                            # blocked: the Get still holds the busy flag
+    assert store.read_base(member.project_dir).revision == 2
+    member.shared_auto._send_due()
+    assert _inbox(automatic)["changes"] == []                        # the taken text is not the member's change
+
+
+def test_the_quiet_get_takes_new_texts_without_a_message_box(automatic, monkeypatch):
+    automatic.owner.edit(NAMES[0], 0, "Привіт")
+    core_publish(automatic.owner, automatic.repo)
+    member = automatic.member
+
+    member.shared_auto._poll()
+
+    assert member.data_processor.calls == [(0, 0, "Привіт", "SHARED_TRANSLATION")]
+    assert store.read_base(member.project_dir).revision == 2 and automatic.said == []
+    assert "1 texts taken" in member.statusBar().currentMessage()
+    assert "Got revision 2" in member.shared_auto.label.text()
+    member.statusBar().clearMessage()
+    member.shared_auto._poll()                                       # nothing new: nothing visible
+    assert member.statusBar().currentMessage() == "" and len(member.data_processor.calls) == 1
+
+
+def test_the_quiet_get_skips_unsaved_changes_and_blocked_moments(automatic, monkeypatch):
+    automatic.owner.edit(NAMES[0], 0, "Привіт")
+    core_publish(automatic.owner, automatic.repo)
+    member = automatic.member
+    member.data_store.unsaved_changes = True
+
+    member.shared_auto._poll()
+
+    assert member.data_processor.calls == [] and store.read_base(member.project_dir).revision == 1
+    member.data_store.unsaved_changes = False
+    monkeypatch.setattr(member.shared_auto, "blocked", lambda: True)           # a dialog is open
+    member.shared_auto._poll()
+    assert member.data_processor.calls == [] and store.read_base(member.project_dir).revision == 1
+
+
+def test_the_quiet_get_never_opens_the_conflict_window_it_marks_the_button(automatic, monkeypatch):
+    automatic.owner.edit(NAMES[0], 0, "Їх")
+    core_publish(automatic.owner, automatic.repo)
+    member = automatic.member
+    member.edit(NAMES[0], 0, "Моє")
+    monkeypatch.setattr(sync, "StringConflictDialog", lambda *a, **k: pytest.fail("a conflict window opened"))
+
+    member.shared_auto._poll()
+
+    assert member.data_processor.calls == [] and store.read_base(member.project_dir).revision == 1
+    assert member.shared_auto.buttons["get"].text() == "Get (conflicts)"
+    assert "Press Get" in member.statusBar().currentMessage()
+
+
+def test_the_owner_sees_the_number_of_proposals_and_the_toolbar_follows_the_project(automatic, qtbot):
+    owner, member = automatic.owner, automatic.member
+    member.edit(NAMES[0], 0, "Привіт")
+    member.edit(NAMES[0], 1, "Ой")
+    sync.send_changes(member)
+    assert not owner.shared_auto.toolbar.isHidden()
+    assert owner.shared_auto.buttons["review"].isVisible() is False      # the role is not known before the first check
+
+    owner.shared_auto._poll()
+
+    assert owner.shared_auto.pending == 2
+    assert owner.shared_auto.buttons["review"].text() == "To Review (2)" and owner.shared_auto.buttons["review"].isVisible()
+    assert not member.shared_auto.buttons["review"].isVisible()
+    owner.project_manager = None
+    menu.refresh(owner)
+    assert owner.shared_auto.toolbar.isHidden() and not owner.shared_auto._get_timer.isActive()

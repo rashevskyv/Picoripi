@@ -172,8 +172,10 @@ class SessionMixin:
         """A project close or switch: close every window that shows the old project (font editor, glossary,
         shared-translation review)."""
         self._close_font_editor_of_old_project()
+        from components.collab_repo import session as shared_session
         from components.collab_repo.review_window import close_for
         close_for(self.mw)
+        shared_session.changed(self.mw)        # the Shared Translation toolbar follows the open project
 
     def _close_font_editor_of_old_project(self) -> None:
         """A project is replaced or closed: the Font Editor window holds the fonts of the old one, so close it.
@@ -228,6 +230,15 @@ class SessionMixin:
 
     def _populate_blocks_from_project(self, on_completed=None) -> None:
         """Populate block list from current project and load data asynchronously."""
+        opened_callback = on_completed
+
+        def on_completed(state_restored):
+            if opened_callback:
+                opened_callback(state_restored)
+            auto = getattr(self.mw, "shared_auto", None)
+            if state_restored and auto is not None:
+                auto.project_opened()          # a shared project: the quiet Get check and the toolbar
+
         self._populate_failed = False
         if not self.mw.project_manager or not self.mw.project_manager.project:
             self._close_open_dialog()

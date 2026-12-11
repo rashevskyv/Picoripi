@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -212,9 +212,16 @@ class ShareDialog(QDialog):
         buttons.addStretch()
         layout.addLayout(buttons)
         layout.addWidget(QLabel(tr("Fonts and textures"), self))
-        self.assets = QListWidget(self)
-        self.assets.setMaximumHeight(110)
-        layout.addWidget(self.assets)
+        self.assets_summary = QLabel("", self)
+        self.assets_summary.setWordWrap(True)
+        layout.addWidget(self.assets_summary)
+        self.assets_table = QTableWidget(0, 2, self)             # only the files that need attention
+        self.assets_table.setHorizontalHeaderLabels([tr("Name"), tr("Problem")])
+        self.assets_table.horizontalHeader().setStretchLastSection(True)
+        self.assets_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.assets_table.setMaximumHeight(130)
+        self.assets_table.hide()
+        layout.addWidget(self.assets_table)
         asset_buttons = QHBoxLayout()
         self.copy_button = QPushButton(tr("Copy into the Project"), self)
         self.copy_button.clicked.connect(self.copy_assets)
@@ -273,14 +280,24 @@ class ShareDialog(QDialog):
         if not ok or generation != self._assets_generation:
             return
         self._entries = value
-        words = {project_assets.INSIDE: tr("in the project"), project_assets.OUTSIDE: tr("outside the project"),
+        words = {project_assets.OUTSIDE: tr("outside the project"),
                  project_assets.MISSING: tr("missing"), project_assets.DIFFERS: tr("differs from the game folder"),
                  project_assets.LINKED: tr("is a link, not a file; copy the file into the project")}
-        self.assets.clear()
-        for entry in value:
-            self.assets.addItem(f"{entry.label} — {words[entry.status]}")
+        bad = [e for e in value if e.status != project_assets.INSIDE]
+        self.assets_table.setRowCount(0)
+        for entry in bad:
+            row = self.assets_table.rowCount()
+            self.assets_table.insertRow(row)
+            self.assets_table.setItem(row, 0, QTableWidgetItem(entry.label))
+            self.assets_table.setItem(row, 1, QTableWidgetItem(words[entry.status]))
+        self.assets_table.setVisible(bool(bad))
         if not value:
-            self.assets.addItem(tr("This game has no fonts or textures to share."))
+            self.assets_summary.setText(tr("This game has no fonts or textures to share."))
+        elif not bad:
+            self.assets_summary.setText(tr("✓ All {count} fonts and textures are in the project.").format(count=len(value)))
+        else:
+            self.assets_summary.setText(tr("{bad} of {count} fonts and textures need attention.").format(
+                bad=len(bad), count=len(value)))
 
     def copy_assets(self) -> None:
         """Copy the files that are outside the project or missing into it, from the plugin's search roots and the

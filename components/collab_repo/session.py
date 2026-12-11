@@ -76,6 +76,14 @@ def busy(mw: Any) -> bool:
 
 def set_busy(mw: Any, on: bool) -> None:
     mw.shared_busy = on
+    changed(mw)
+
+
+def changed(mw: Any) -> None:
+    """Tell the toolbar and the menu that the state they show may have changed (``mw.shared_auto`` is the controller)."""
+    auto = getattr(mw, "shared_auto", None)
+    if auto is not None:
+        auto.refresh()
 
 
 def refuse_if_busy(mw: Any) -> bool:
