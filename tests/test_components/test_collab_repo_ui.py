@@ -1512,3 +1512,15 @@ def test_the_owner_sees_the_number_of_proposals_and_the_toolbar_follows_the_proj
     owner.project_manager = None
     menu.refresh(owner)
     assert owner.shared_auto.toolbar.isHidden() and not owner.shared_auto._get_timer.isActive()
+
+
+def test_status_text_goes_to_the_main_windows_status_bar_attribute(qtbot, monkeypatch):
+    """The real main window keeps the bar itself in ``statusBar`` (not the QMainWindow method): no message box."""
+    from PyQt6.QtWidgets import QMainWindow, QStatusBar
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    window.statusBar = QStatusBar()
+    boxes = []
+    monkeypatch.setattr(session, "notify", lambda *a, **k: boxes.append(a))
+    sync.tell_failure(window, "Sent 3 changes.")
+    assert window.statusBar.currentMessage() == "Sent 3 changes." and boxes == []

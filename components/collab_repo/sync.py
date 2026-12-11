@@ -11,7 +11,7 @@ import dataclasses
 import time
 from typing import Any, Callable, List, Tuple
 
-from PyQt6.QtWidgets import QDialog
+from PyQt6.QtWidgets import QDialog, QStatusBar
 
 from components.collab_repo import session
 from components.companion.strings_sync import StringConflictDialog, apply_phone_edits
@@ -76,8 +76,9 @@ def say(mw: Any, text: str, quiet: bool, detail: str = "", warning: bool = False
 
 def tell_failure(mw: Any, text: str) -> None:
     """A failed save already showed its own error box; the status bar says what was not written."""
-    bar = getattr(mw, "statusBar", None)
-    bar = bar() if callable(bar) else None
+    bar = getattr(mw, "statusBar", None)          # the main window replaces QMainWindow.statusBar() with the bar itself
+    bar = bar() if callable(bar) and not isinstance(bar, QStatusBar) else bar
+    bar = bar if isinstance(bar, QStatusBar) else None
     if bar is not None:
         bar.showMessage(text, 15000)
     else:
