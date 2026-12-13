@@ -122,8 +122,12 @@ class GameRules(TotkRules):
             return super().build_target(target_id, source_dir, translation_dir, output_dir, progress, is_cancelled)
         # core.project_library.build keeps the last result in build/<target id>, beside this new output folder
         previous = str(Path(output_dir).resolve().parent / BUILD_TARGET)
-        return build.build_nup(source_dir, translation_dir, output_dir, progress, is_cancelled, previous,
-                               longshot_dirs=longshot_data_dirs())
+        package = build.build_nup(source_dir, translation_dir, output_dir, progress, is_cancelled, previous,
+                                  longshot_dirs=longshot_data_dirs())
+        if package:  # a Switch 2 project skips the "pc" target: refresh the Hookshot files here, or they go stale
+            hookshot = str(Path(output_dir).resolve().parent / HOOKSHOT_TARGET)
+            build.build_hookshot(source_dir, translation_dir, hookshot, hookshot)
+        return package
 
     # -- glossary ----------------------------------------------------------------
 

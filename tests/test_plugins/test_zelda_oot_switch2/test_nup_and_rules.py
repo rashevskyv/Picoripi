@@ -522,6 +522,9 @@ def test_a_second_build_updates_the_first_package_in_place(tmp_path, monkeypatch
     assert second == first
     assert first_texts(read_all(second)["romfs/Mals/EUru.Product.110.sarc.zs"])[0] == "Навi"
     assert nup.is_update_of(image, second)
+    # the Hookshot files follow the package: a Switch 2 project never builds the "pc" target itself
+    overlay = project / "build" / "hookshot" / "romfs/Mals/EUru.Product.110.sarc.zs"
+    assert first_texts(overlay.read_bytes())[0] == "Навi"
 
 
 def test_a_build_without_translated_text_is_refused(tmp_path):
