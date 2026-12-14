@@ -3,7 +3,7 @@ containers, U8 archives and LZ77 streams. No game file is read here."""
 import random
 import struct
 
-from plugins.madworld import archives, gx, messages
+from plugins.madworld import archives, build, gx, messages
 
 
 def _rng(seed: int) -> random.Random:
@@ -181,3 +181,20 @@ def test_lz77_round_trip_and_nested_member_replace_and_explode():
     found = {}
     archives.explode(wrapped, "hbm/x.arc", lambda rel, blob: found.__setitem__(rel, blob))
     assert found == {"hbm/x.arc/Font/picture.brfnt": b"font", "hbm/x.arc/home.csv": b"a,b\n"}
+
+
+def test_picture_is_found_after_new_text_moved_it(tmp_path):
+    """The picture's address is from the original file; a longer message table before it moves the picture."""
+    def package(msd: bytes, picture: bytes) -> bytes:
+        return messages.idpac_build(bytes(0x20), [[b"MSD\0", msd], [b"PIC\0", b"TEX\0" + bytes(12) + picture]])
+
+    old, new = (gx.tpl(gx.IA8, 4, 4, bytes([n]) * 32) for n in (1, 2))
+    original = package(bytes(0x20), old)
+    [(at, _size)] = messages.pictures(original)
+    rel = f"ui/case1/idpac_x_us.dat@{at:x}.tpl"
+    for folder, blob in (("source", old), ("trans", new)):
+        (tmp_path / folder / rel).parent.mkdir(parents=True)
+        (tmp_path / folder / rel).write_bytes(blob)
+    out = {"case1/idpac_x_us.dat": package(bytes(0x60), old)}        # as the text rebuild leaves it
+    build._asset_changes(tmp_path / "source", tmp_path / "trans", lambda _rel: original, out)
+    assert out["case1/idpac_x_us.dat"] == package(bytes(0x60), new)

@@ -977,7 +977,7 @@ omase.nds`, made by the unpack) with the edited banks and files put in; no `zt`
   `<8002>` and `<#0003>` are the game's codes and stay as they are. The Font Editor opens the subtitle and the
   heading font (`texture_grid`, IA8; empty cells for the Ukrainian letters), the ASCII system font and the
   HOME Menu font; **Tools → Textures…** lists about 500 pictures with text (the MADWORLD logo, menus, HUD,
-  tutorials, safety screen; the English health-and-safety pictures `strap\strap_*_us.tpl` are in it too). The wizard
+  tutorials, safety screen, place names from the stage files; the English health-and-safety pictures `strap\strap_*_us.tpl` are in it too). The wizard
   unpacks the disc (`.iso` or `.rvz`; an encrypted `.iso` needs the Wii key file). The build target **Wii disc
   image (ISO)** writes a plain ISO and draws each changed table's glyph picture anew. An `.rvz` source is written
   as an ISO first (several minutes). It also needs the Wii key file. A letter with no picture in the font is

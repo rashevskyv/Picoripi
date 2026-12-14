@@ -132,7 +132,11 @@ def _asset_changes(source: Path, translation: Path, read: Callable[[str], bytes]
         elif rel.startswith("ui/"):
             game, _sep, offset = rel[3:-4].partition("@")
             at = int(offset, 16) if offset else 0
-            base = bytearray(out.get(game) or read(game))
+            old = read(game)
+            base = bytearray(out.get(game) or old)
+            if offset:  # new text moves the pictures behind it: take the same picture by its number, not its address
+                number = [a for a, _size in messages.pictures(old)].index(at)
+                at = messages.pictures(bytes(base))[number][0]
             old_size = gx.tpl_size(bytes(base), at)
             if old_size != len(new):
                 raise ValueError(tr("{0}: the picture changed size ({1} -> {2} bytes); it does not fit back", rel,

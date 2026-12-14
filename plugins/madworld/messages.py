@@ -319,6 +319,10 @@ def save_unit(kind: str, raw: tuple, msd: bytes, mtd: bytes) -> List[Tuple[int, 
     return [(0, idpac_build(raw[0], secs))]
 
 
+# Stage files with no per-language copy whose pictures hold English words (place names, results, logo and menu)
+STAGE_PICTURES = ("case0/c002.dat", "case1/c1f5.dat", "case4/c406.dat", "caseF/cfff.dat")
+
+
 def ui_files(names: set) -> List[str]:
     """The disc files that hold 2D pictures with English text (TPL files or archives of TPLs)."""
     out = []
@@ -329,6 +333,8 @@ def ui_files(names: set) -> List[str]:
         elif rel in ("etc/core_us.idd", "etc/core2_us.dat"):
             out.append(rel)
         elif re.match(r"(case\w+|etc)/idpac_\w+_us\.dat$", rel) or (rel.startswith("event/") and name.endswith("_us.dat")):
+            out.append(rel)
+        elif rel in STAGE_PICTURES:
             out.append(rel)
         elif rel.startswith("banner/") or re.match(r"strap/strap_.*_(eu|us)\.tpl$", rel):
             out.append(rel)

@@ -1,6 +1,7 @@
 All notable changes to the **Picoripi** project will be documented in this file.
 
 ## [Unreleased]
+- **MadWorld**: the build no longer stops with "the picture changed size (None -> … bytes)" when the same file holds translated messages and a redrawn picture (the longer text moved the picture). The unpack also lists the pictures of 4 stage files with English words (`c002`, `c1f5`, `c406`, `cfff`); unpack the disc again to get them.
 - Ocarina of Time (Switch 2): the .nup build also refreshes the Hookshot files; before, Build ROM in a Switch 2 project left them old.
 - Wind Waker HD family build: it now stops with the message id when a GameCube `{escape:…}` code is left in an HD text, instead of writing the code into the game as visible letters.
 - Shared Translation runs by itself: a translator or moderator sends the changes quietly about 3 seconds after every save (switch **Send Changes on Save**), a member gets new texts every 5 minutes and once after a shared project opens (switch **Get Changes Automatically**; a conflict only marks the Get button, never opens a window), and a toolbar with Send, Get and **To Review (N)** shows while the project is shared; the owner's **Edit…** now reaches the member as "accepted with an edit" instead of a conflict (`edited` flag in `reviews/<login>.json`); the Share dialog lists only the fonts and textures that need attention.
