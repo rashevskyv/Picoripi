@@ -8,6 +8,10 @@ from tools.bfn_editor.render_font_dialog import ink_metrics
 from utils.logging_utils import log_debug
 
 
+def _has_ink(image) -> bool:
+    return any(image.pixelColor(x, y).alpha() > 15 for x in range(image.width()) for y in range(image.height()))
+
+
 class IoDetectMixin:
     def auto_detect_width(self):
         if not self.selected_cell or self.current_sheet_index < 0:
@@ -47,6 +51,30 @@ class IoDetectMixin:
         from tools.bfn_editor.bfn_commands import EditMetricsCommand
         cmd = EditMetricsCommand(self, idx, old_kern, new_kern, old_width, new_width)
         self.undo_stack.push(cmd)
+        self._set_dirty(True)
+
+    def auto_detect_all_widths(self):
+        """Measure every drawn glyph of the font; empty cells (and the space) keep their width."""
+        packets = self.metadata.get("WID1", [{}])[0].get("packets", [])
+        changes = []
+        for sheet, image in enumerate(self.sheet_images):
+            for gy in range(self.cols):
+                for gx in range(self.rows):
+                    idx = self.start_glyph + sheet * self.rows * self.cols + gy * self.rows + gx
+                    if idx > self.end_glyph:
+                        break
+                    cell = image.copy(gx * self.cell_w, gy * self.cell_h, self.cell_w, self.cell_h)
+                    new = ink_metrics(cell)
+                    if new == (0, self.cell_w // 2) and not _has_ink(cell):
+                        continue
+                    at = idx - self.first_code
+                    old = (packets[at]["kerning"], packets[at]["width"]) if 0 <= at < len(packets) else (0, self.cell_w)
+                    if old != new:
+                        changes.append((idx, old, new))
+        if not changes:
+            return
+        from tools.bfn_editor.bfn_commands import EditAllMetricsCommand
+        self.undo_stack.push(EditAllMetricsCommand(self, changes))
         self._set_dirty(True)
 
     def load_original_bfn_bytes(self, bfn_bytes, bfn_name="fontres.bfn"):

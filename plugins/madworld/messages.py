@@ -107,14 +107,35 @@ def quantize(alpha: bytes, inten: bytes, palette: bytes) -> bytes:
     return bytes(out)
 
 
+# The game samples past a glyph's rectangle: every glyph of the disc's atlases has this many empty pixels around it
+GLYPH_EDGE = 3
+
+
+def _boxed(glyph: tuple, palette: bytes) -> tuple:
+    """The glyph with its picture cut or padded to (advance, height). The game draws that many pixels from the
+    glyph's corner in the atlas, so a smaller picture would show pieces of its neighbour."""
+    gw, gh, cell, adv, gheight = glyph[:5]
+    w, h = max(1, round(adv)), max(1, round(gheight))
+    blank = bytes([min(range(len(palette) // 2), key=lambda k: palette[2 * k])])
+    rows = [cell[r * gw:r * gw + min(gw, w)] if r < gh else b"" for r in range(h)]
+    return w, h, b"".join(row.ljust(w, blank) for row in rows), adv, gheight
+
+
 def mtd_build(old: dict, glyphs: Dict[int, tuple]) -> bytes:
     """A one-picture atlas of ``glyphs`` {index: (w, h, palette indices, adv, height)} with the old palette."""
-    w0, _h0, _px, palette = old["pages"][0]
+    w0, h0, _px, palette = old["pages"][0]
     order = sorted(glyphs)
+    glyphs = {i: _boxed(glyphs[i], palette) for i in order}
     sizes = [(glyphs[i][0], glyphs[i][1]) for i in order]
-    width = max(w0, gx.pow2(max((w for w, _h in sizes), default=8) + 2))
-    places, used = gx.pack(sizes, width, gap=2)
-    height = gx.pow2(used + 2)
+    edge = GLYPH_EDGE
+    width = max(w0, gx.pow2(max((w for w, _h in sizes), default=8) + 2 * edge))
+    while True:                              # a narrow atlas with many new letters grows sideways, not past 1024 down
+        places, used = gx.pack(sizes, width - 2 * edge, gap=2 * edge)
+        height = gx.pow2(used + 2 * edge)
+        if height <= max(width, h0) or width >= 1024:
+            break
+        width *= 2
+    places = [(x + edge, y + edge) for x, y in places]
     px = bytearray(width * height)
     recs, wtab = bytearray(), bytearray()
     for i, (x, y) in zip(order, places):

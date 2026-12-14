@@ -3,7 +3,7 @@ containers, U8 archives and LZ77 streams. No game file is read here."""
 import random
 import struct
 
-from plugins.madworld import archives, build, gx, messages
+from plugins.madworld import archives, build, fonts, gx, messages
 
 
 def _rng(seed: int) -> random.Random:
@@ -87,8 +87,8 @@ def test_atlas_build_then_parse_keeps_the_glyph_pixels():
     assert atlas["first"] == 0x1000 and set(atlas["glyphs"]) == {0, 1, 2}
     for n, g in glyphs.items():
         got = atlas["glyphs"][n]
-        assert (got[0], got[1]) == (3, 4)
-        assert bytes(got[2]) == g[2]
+        assert (got[0], got[1]) == (4, 4) == (got[3], got[4])    # the rectangle is as large as the game draws
+        assert bytes(got[2]) == b"".join(g[2][r * 3:r * 3 + 3] + b"\0" for r in range(4))
 
 
 def test_atlas_header_points_at_the_picture_when_the_glyph_table_is_long():
@@ -101,7 +101,45 @@ def test_atlas_header_points_at_the_picture_when_the_glyph_table_is_long():
     assert at > 0x1000 and at % 0x1000 == 0 and body[at:at + 4] == gx.TPL_MAGIC
     atlas = messages.mtd_parse(body)
     assert atlas["first"] == messages.GLYPH_BASE and len(atlas["glyphs"]) == 200
-    assert bytes(atlas["glyphs"][199][2]) == glyphs[199][2]
+    assert bytes(atlas["glyphs"][199][2]) == b"\x07\x07\0" * 2                 # 2x2 ink in a 3x2 rectangle
+
+
+def test_a_mark_a_font_lacks_comes_from_the_other_font_and_only_a_dash_is_centred(tmp_path):
+    ink = bytes([255]) * 4
+    found = {"subtitle": {"o": (2, 9, ink * 4 + ink[:2], ink * 4 + ink[:2], 2.0, 9.0)},
+             "heading": {"-": (2, 3, bytes(2) + ink[:2] + bytes(2), bytes(2) + ink[:2] + bytes(2), 2.0, 3.0),
+                         "'": (2, 3, ink[:4] + bytes(2), ink[:4] + bytes(2), 2.0, 3.0)}}
+    index = fonts.font_index(found)
+    assert index["subtitle"]["chars"].endswith("-\"'«»…")
+    (tmp_path / "font").mkdir()
+    for style, blob in fonts.grid_bytes(found, index).items():
+        (tmp_path / "font" / f"font_{style}.tpl").write_bytes(blob)
+    grids = fonts.Grids(index, tmp_path, None)
+    w, h, alpha, _inten, _adv, line = grids.glyph("subtitle", "—")
+    assert (w, h, line) == (2, 6, 9) and alpha == bytes(8) + ink[:2] + bytes(2)
+    w, h, alpha, _inten, _adv, line = grids.glyph("subtitle", "'")          # stays at the top, as in the game
+    assert (w, h, line) == (2, 3, 3) and alpha == ink[:4] + bytes(2)
+
+
+def test_atlas_glyphs_keep_an_empty_border():
+    """The game samples past a glyph's rectangle; a neighbour closer than the border shows up beside the letter."""
+    palette = bytes(v for k in range(16) for v in (k * 17, 255 - k * 16))
+    old = {"first": 0x1000, "pages": [(64, 64, bytearray(64 * 64), palette)], "whead": (0, 0), "size": 0}
+    body = messages.mtd_build(old, {i: (8, 9, bytes([1]) * 72, 8, 9.0) for i in range(20)})
+    w, h, px, _pal = messages.mtd_parse(body)["pages"][0]
+    rows, cols = [y for y in range(h) if any(px[y * w:(y + 1) * w])], [x for x in range(w) if any(px[x::w])]
+    assert rows[0] == 3 and cols[0] == 3 and rows[-1] < h - 3 and cols[-1] < w - 3
+    assert not any(any(px[y * w:(y + 1) * w]) for y in range(12, 18))      # 6 empty rows between two shelves
+    assert not any(any(px[x::w]) for x in range(11, 17))                   # and 6 columns between two glyphs
+
+
+def test_a_narrow_atlas_with_many_letters_grows_sideways():
+    """A GX texture cannot be taller than 1024: a 64-wide atlas of a few glyphs gets wider as letters are added."""
+    palette = bytes(v for k in range(16) for v in (k * 17, 255 - k * 16))
+    old = {"first": 0x1000, "pages": [(64, 64, bytearray(64 * 64), palette)], "whead": (0, 0), "size": 0}
+    body = messages.mtd_build(old, {i: (20, 29, bytes([1]) * 580, 20, 29.0) for i in range(200)})
+    w, h = messages.mtd_parse(body)["pages"][0][:2]
+    assert w <= 1024 and h <= w
 
 
 def test_glyph_key_ignores_the_position_of_the_ink():

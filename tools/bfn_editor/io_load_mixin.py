@@ -205,6 +205,7 @@ class IoLoadMixin:
         self.btn_export_sheet.setEnabled(True)
         self.btn_import_sheet.setEnabled(True)
         self.btn_render_font.setEnabled(True)
+        self.btn_auto_width_all.setEnabled(True)
         self.populate_glyph_table()
         self.update_simulation()
         

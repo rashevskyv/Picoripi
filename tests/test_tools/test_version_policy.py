@@ -7,7 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 # The last commit that bumped the version in a feature commit; the policy applies after it.
-BASELINE = "e9c65946"  # "Start v0.3.181-dev" is already pushed with a subject outside the rule
+BASELINE = "936aabcb"  # a MadWorld fix that bumped to 0.3.183-dev is already pushed
 VERSION_LINE = re.compile(r"^[+-]APP_VERSION\s*=", re.MULTILINE)
 
 

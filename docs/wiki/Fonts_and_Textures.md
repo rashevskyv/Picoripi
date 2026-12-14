@@ -46,6 +46,8 @@ A letter needs a glyph. Find a free glyph for it or draw over an unused one.
    - Double-click the glyph. It opens in your external image editor (see below). Draw and save there (`Ctrl+S`).
    - Right-click the glyph and press **Export Selected Glyph PNG...**. Draw in an image editor. Then press **Import Selected Glyph PNG...**. The PNG must have the same size as the glyph. Otherwise the editor refuses it.
 3. Press **Auto-detect Width** to set the width of the letter.
+
+**Auto-detect All Widths** does the same for every drawn letter of the font at once. One Undo takes it back.
 4. Press **Save Changes** (`Ctrl+S`).
 
 After saving, the editor writes `translation_map.json` into the project folder. Picoripi also reloads the font widths. It checks the text again by itself.

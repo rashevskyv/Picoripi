@@ -2,6 +2,39 @@
 from PyQt6 import QtCore, QtGui
 from utils.logging_utils import log_debug
 
+class EditAllMetricsCommand(QtGui.QUndoCommand):
+    """One undo step for the metrics of many glyphs: ``changes`` is ``[(glyph, old, new)]``, each (kerning, width)."""
+
+    def __init__(self, viewer, changes, description="Edit Metrics"):
+        super().__init__(description)
+        self.viewer = viewer
+        self.changes = changes
+
+    def undo(self):
+        self._apply(1)
+
+    def redo(self):
+        self._apply(2)
+
+    def _apply(self, side):
+        viewer = self.viewer
+        wid = viewer.metadata.setdefault("WID1", [{}])[0]
+        packets = wid.setdefault("packets", [])
+        for change in self.changes:
+            at = change[0] - viewer.first_code
+            if at < 0:
+                continue
+            if at >= len(packets):
+                packets.extend({"kerning": 0, "width": viewer.cell_w} for _ in range(at - len(packets) + 1))
+                wid["last_code_included"] = viewer.first_code + len(packets)
+            packets[at]["kerning"], packets[at]["width"] = change[side]
+            viewer.refresh_table_row(change[0])
+        if viewer.selected_cell is not None:
+            viewer.populate_info_panel(*viewer.selected_cell)
+            viewer.update_overlays()
+        viewer.update_simulation()
+
+
 class EditMetricsCommand(QtGui.QUndoCommand):
     def __init__(self, viewer, glyph_idx, old_kern, new_kern, old_width, new_width, description="Edit Metrics"):
         super().__init__(description)

@@ -4,7 +4,8 @@ maps a character to its cell and spaces the cells itself), e.g. the HUD and menu
 The file is anything ``core.texture_formats`` reads (a TPL, a BTI, ...). The model's one sheet is the
 texture image itself, in its colours, so an unedited font packs back to the same bytes and an edited
 one is encoded again in the texture's own format. Widths are the cell width (the code's spacing) and
-are not stored.
+are not stored. With ``ink_gap`` (a game that spaces a letter by its picture) the editor's width of a drawn cell
+is its last inked column plus that many pixels.
 
 Params: ``texture`` (the texture format, default ``tpl``), ``image`` (index of the image in the file,
 default 0), ``cell`` (``[width, height]``), ``chars`` (the characters of the cells, row by row, as a
@@ -107,6 +108,18 @@ def _pack_tiles(current, sheet, stacks, params: Dict[str, Any]):
     return current
 
 
+def _widths(sheet, params: Dict[str, Any], width: int, height: int, columns: int, count: int):
+    """The spacing of each cell: the cell width, or with ``ink_gap`` the ink's right edge plus the gap."""
+    if "ink_gap" not in params:
+        return [width] * count
+    alpha, out = sheet.getchannel("A"), []
+    for i in range(count):
+        x, y = i % columns * width, i // columns * height
+        box = alpha.crop((x, y, x + width, y + height)).getbbox()
+        out.append(box[2] + _int(params["ink_gap"]) if box else width)
+    return out
+
+
 def extract(data: bytes, params: Dict[str, Any]) -> Tuple[Metadata, Sheets]:
     width, height = (_int(v) for v in params["cell"])
     rows_at = _rows_at(params)
@@ -138,7 +151,7 @@ def extract(data: bytes, params: Dict[str, Any]) -> Tuple[Metadata, Sheets]:
                   "glyph_vertical_count": rows, "texture_width": sheet.width, "texture_height": sheet.height}],
         "MAP1": [map_entries(pairs)],
         "WID1": [{"first_code_included": 0, "last_code_included": count,
-                  "packets": [{"kerning": 0, "width": width} for _ in range(count)]}],
+                  "packets": [{"kerning": 0, "width": w} for w in _widths(sheet, params, width, height, columns, count)]}],
     }
     return metadata, [sheet]
 

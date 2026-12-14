@@ -1,6 +1,8 @@
 All notable changes to the **Picoripi** project will be documented in this file.
 
 ## [Unreleased]
+- **MadWorld**: Ukrainian text in the built game no longer has stray strokes above and beside letters. The new font atlas packs letters with the game's 3-pixel empty border and makes each letter's picture as large as the game draws it. A `-`, quote or `…` the subtitle font lacks now stands on the middle of the line. Rebuild the ISO to get the fix.
+- **Font Editor**: new **Auto-detect All Widths** button; the MadWorld message fonts now preview with the game's letter spacing.
 - **MadWorld**: the build no longer stops with "the picture changed size (None -> … bytes)" when the same file holds translated messages and a redrawn picture (the longer text moved the picture). The unpack also lists the pictures of 4 stage files with English words (`c002`, `c1f5`, `c406`, `cfff`); unpack the disc again to get them.
 - Ocarina of Time (Switch 2): the .nup build also refreshes the Hookshot files; before, Build ROM in a Switch 2 project left them old.
 - Wind Waker HD family build: it now stops with the message id when a GameCube `{escape:…}` code is left in an HD text, instead of writing the code into the game as visible letters.

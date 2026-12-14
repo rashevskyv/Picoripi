@@ -13,6 +13,8 @@ from . import gx, messages
 
 UKR_LETTERS = "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯабвгґдеєжзиіїйклмнопрстуфхцчшщьюя"
 COLUMNS = 16
+# Marks the English subtitle atlases do not have; their cells are after the letters, so older grids keep their places
+EXTRA = {"subtitle": "-\"'«»…"}
 STYLES = ("subtitle", "heading")
 
 
@@ -33,7 +35,7 @@ def font_index(fonts: Dict[str, Dict[str, tuple]]) -> Dict[str, dict]:
     """``{style: {"cell", "columns", "chars", "metrics"}}``: the grid layout of each font."""
     index = {}
     for style, glyphs in sorted(fonts.items()):
-        chars = "".join(sorted(glyphs)) + "".join(c for c in UKR_LETTERS if c not in glyphs)
+        chars = "".join(sorted(glyphs)) + "".join(c for c in UKR_LETTERS + EXTRA.get(style, "") if c not in glyphs)
         cw = max(g[0] for g in glyphs.values()) + 2
         ch = max(g[1] for g in glyphs.values())
         index[style] = {"cell": [cw, ch], "columns": COLUMNS, "chars": chars,
@@ -74,7 +76,28 @@ class Grids:
         return self._cache[style]
 
     def glyph(self, style: str, ch: str) -> Optional[tuple]:
-        """``(w, h, alpha, intensity, advance, line height)`` of ``ch`` in the grid, or None for an empty cell."""
+        """``(w, h, alpha, intensity, advance, line height)`` of ``ch``, or None when no font has a picture of it.
+
+        A mark this font has no picture of comes from the other font as it is there; a dash is also centred on
+        this font's line.
+        """
+        found = self._own(style, ch)
+        if found or ch.isalpha():
+            return found
+        ch = "-" if ch in "–—" else ch
+        for other in (style, *STYLES):
+            found = self._own(other, ch)
+            if found:
+                break
+        if not found or other == style or ch != "-":
+            return found
+        w, h, alpha, inten, adv, _line = found
+        line = max(v[3] for v in self.index[style]["metrics"].values())
+        top = max(0, int(line - h) // 2)
+        return (w, h + top, bytes(w * top) + alpha, bytes(w * top) + inten, adv, line)
+
+    def _own(self, style: str, ch: str) -> Optional[tuple]:
+        """``ch`` as the grid of ``style`` draws it, or None for an empty cell."""
         info = self.index.get(style)
         if not info or ch not in info["chars"]:
             return None

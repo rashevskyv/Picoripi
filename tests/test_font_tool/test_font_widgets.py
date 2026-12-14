@@ -245,3 +245,30 @@ def test_rescan_keeps_plugin_and_in_memory_fonts(qapp):
     window.scan_fonts_directories()
     assert sorted(window.font_sources) == ["mem.bfn", "plugin.bfn"]
     window.deleteLater()
+
+
+def test_auto_detect_all_widths_is_one_undo_step(qapp, dummy_bfn_bytes):
+    """Every drawn glyph gets the width of its picture; empty cells keep theirs; one Undo takes it all back."""
+    editor = BfnEditorWindow()
+    editor.open_from_bytes(dummy_bfn_bytes, bfn_name="test_font.bfn")
+    assert editor.btn_auto_width_all.isEnabled()
+    editor.first_code = 0  # the fixture's WID1 range is in character codes; real fonts count glyphs
+    sheet =QtGui.QImage(editor.sheet_images[0].size(), QtGui.QImage.Format.Format_ARGB32)
+    sheet.fill(0)
+    for cell in (0, 1):
+        sheet.setPixelColor(cell * editor.cell_w + 3, 2, QtGui.QColor("white"))
+    editor.sheet_images[:] = [sheet]
+    widths = lambda: [(p["kerning"], p["width"]) for p in editor.metadata["WID1"][0]["packets"]]
+    before = widths()
+
+    editor.auto_detect_all_widths()
+    editor._dirty = False  # or closing the window asks about unsaved changes
+
+    after = widths()
+    assert after[0] == after[1] == (3, 1) and after[2:] == before[2:]
+    assert editor.undo_stack.count() == 1
+    editor.undo_stack.undo()
+    assert widths() == before
+    editor._dirty = False
+    editor.close()
+    editor.deleteLater()

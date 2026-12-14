@@ -347,6 +347,11 @@ class WindowUiMixin:
         self.btn_auto_width.clicked.connect(self.auto_detect_width)
         right_layout.addWidget(self.btn_auto_width)
 
+        self.btn_auto_width_all = QtWidgets.QPushButton(tr('Auto-detect All Widths'))
+        self.btn_auto_width_all.setEnabled(False)
+        self.btn_auto_width_all.clicked.connect(self.auto_detect_all_widths)
+        right_layout.addWidget(self.btn_auto_width_all)
+
         right_layout.addSpacing(15)
         tex_title = QtWidgets.QLabel(tr('Texture Actions:'))
         tex_title.setWordWrap(True)
@@ -532,6 +537,7 @@ class WindowUiMixin:
             self.btn_render_font, tr('Render System Font to Glyphs...'), pair_w * 2 + 6
         )
         auto_w = _fit_button(self.btn_auto_width, tr('Auto-detect Width'), pair_w * 2 + 6)
+        auto_w = max(auto_w, _fit_button(self.btn_auto_width_all, tr('Auto-detect All Widths'), pair_w * 2 + 6))
         panel = getattr(self, '_right_panel', None)
         margins = 12
         if panel is not None and panel.layout() is not None:
