@@ -107,6 +107,13 @@ they are not in the package.
 
 When you import a shared project, Picoripi asks for your own original game files. The sender's file name is shown.
 
+### Example projects
+
+The repository folder `examples/projects` holds ready projects of 134 game editions, one shared-project `.zip`
+each. A package holds only the project file (text file list, virtual folders, plugin), with no game files and no
+translation. Import it with **Import shared project...** and pick your own unpacked game folder.
+`examples/projects/README.md` lists the games and their plugins.
+
 **Export mod** asks for a folder. **Run in emulator** needs the command set with **Emulator...**. Both run in the background.
 
 ## Group glossary
