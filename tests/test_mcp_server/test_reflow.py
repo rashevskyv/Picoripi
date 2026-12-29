@@ -86,6 +86,16 @@ def test_widths_that_the_original_does_not_fit_stop_the_write(tmp_path, monkeypa
     assert "set the widths first" in result["error"] and _hashes(tmp_path) == before
 
 
+def test_a_game_without_described_pages_gets_no_new_empty_line(tmp_path):
+    project = _project(tmp_path)
+    text = BROKEN.replace("\n", "\\n") + "\\n\\nСпокійно."
+    translate.write_translations(str(project), [{"block": 0, "string": 0, "text": text}])
+
+    result = reflow.reflow_project(str(project))
+
+    assert result["changes"] == [] and result["skipped_strings"]["a shorter page would add an empty line"] == 1
+
+
 def test_a_width_that_no_original_comes_near_is_not_trusted(tmp_path):
     project = _project(tmp_path, SOURCE + ["Ok."] * reflow._PROVEN_STRINGS)
     translate.write_translations(str(project), [{"block": 0, "string": 2 + number, "text": "Так."}

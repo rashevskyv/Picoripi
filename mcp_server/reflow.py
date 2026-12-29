@@ -39,6 +39,10 @@ def _words_key(text: str) -> str:
     return " ".join(_TAG.sub("", text).split()).casefold()
 
 
+def _empty_lines(text: str) -> int:
+    return sum(not line.strip() for line in text.split("\n"))
+
+
 class _Project:
     """One open project: each string as the editor lays it out, and the window it must fit."""
 
@@ -186,6 +190,10 @@ def reflow_project(project: str, write: bool = False, also: Sequence[str] = ()) 
         data = rules.convert_editor_text_to_data(new)
         # Only spaces and line breaks may differ (compared as laid out: a stored break can be the text "\n").
         if data != stored and "".join(new.split()) == "".join(text.split()):
+            # A window that no plugin describes may have no pages: the padding of a page would be a real gap.
+            if not described and _empty_lines(new) > _empty_lines(text):
+                skipped["a shorter page would add an empty line"] += 1
+                continue
             why = sorted({reason for page in pages for reason in page.get("why", [])})
             changes.append({**where, "old": stored, "new": data, "why": why, "boxes": len(boxes)})
     loose = {width: len(found) for width, found in reach.items()
