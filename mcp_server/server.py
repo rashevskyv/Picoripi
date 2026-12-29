@@ -1,6 +1,7 @@
 """MCP server (stdio) over ``mcp_server.tools``. Start with ``python -m mcp_server``."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from mcp.server.mcpserver import MCPServer
@@ -10,7 +11,7 @@ from mcp_server import tools
 mcp = MCPServer(
     "picoripi",
     instructions="Picoripi projects, read from files on disk; unsaved edits in an open Picoripi window are not visible. "
-                 "Every tool reads only, except write_translations and import_font. ask_ai sends a prompt to the AI provider Picoripi "
+                 "Every tool reads only, except write_translations, import_font and reflow_translations with write. ask_ai sends a prompt to the AI provider Picoripi "
                  "translates with; translate_strings translates project strings the way Picoripi does.",
 )
 
@@ -76,6 +77,24 @@ def write_translations(project: str, items: List[Dict[str, Any]]) -> Dict[str, A
     change and overwrites it with its next save."""
     from mcp_server import translate
     return translate.write_translations(project, items)
+
+
+@mcp.tool()
+def reflow_translations(project: str, write: bool = False, also: Optional[List[str]] = None,
+                        report: str = "", samples: int = 10) -> Dict[str, Any]:
+    """Re-wrap the finished translations of a project with a rule, not a model: the same words, tags and pages, better
+    line breaks, every line inside its window. Writes nothing unless `write`; then it backs the files up first and
+    saves like the editor (close Picoripi). Returns the counts, the first `samples` changes, the strings that need
+    other words and the too wide ones whose lines are shown as typed; `report` is an .html file for all of them.
+    `also` = other editions whose windows must fit too."""
+    from mcp_server import reflow
+    result = reflow.reflow_project(project, write, also or ())
+    if report:
+        Path(report).write_text(reflow.report_html(result), encoding="utf-8")
+    for key in ("changes", "needs_rewording", "too_wide_typed"):
+        if key in result:
+            result[key] = result[key][:samples]
+    return result
 
 
 @mcp.tool()

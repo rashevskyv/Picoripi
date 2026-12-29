@@ -101,6 +101,8 @@ that defines `class GameRules(BaseGameRules)`. Every hook below has a working de
 | `get_external_reference_url` | Web page about a term. |  |
 | `get_string_layout` | Layout of a string from game data: warn_width, max_width, font_file, lines_per_page. |  |
 | `fit_text_to_window` | A translation re-wrapped with the game's own line and page breaks; None: the generic wrapping. |  |
+| `get_reflow_rules` | What the re-wrap of finished translations (python -m mcp_server.reflow) may do with a string: a dict with skip_page, grow, hard_break, glue_left, keep_first_line, measure_as; None: its lines are shown as typed. |  |
+| `get_reflow_companions` | Project files of other editions that show the same words: re-wrapped lines must fit their windows too. |  |
 | `get_duplicate_context_for_string` | The context that decides whether a repeated text may share one translation; a dict replaces the window and the translation context in the duplicate key; None: the default key. |  |
 | `get_text_fit_problems_for_string` | Layout problem ids that stop a text from fitting one place (a repeated translation, a memory row); empty: it fits. |  |
 | `get_ai_flow_context_for_string` | Dialogue-flow note for one line in an AI prompt. |  |

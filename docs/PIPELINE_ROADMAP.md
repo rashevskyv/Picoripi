@@ -79,6 +79,8 @@ purpose: Pipeline design of record (Ukrainian); shipped vs planned on top
 
 `line_widths(text, font_map)` (added for Lunar's windows): the width of each line of a whole message in the game's window context (a portrait moves the text start). `check_fit` uses it; without it each line is measured alone. The AI wrap uses `fit_text_to_window` (above); Lunar implements it with the same window measure.
 
+`get_reflow_rules(block, string)` / `get_reflow_companions(project_dir)` (added for Wind Waker's finished translations): what `python -m mcp_server.reflow` may do when it re-breaks lines by rule (`core/reflow.py`), and which other editions the new lines must fit.
+
 ### 2.2 Хуки можливостей (зроблено в M3–M4)
 
 ```python

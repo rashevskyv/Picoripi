@@ -294,17 +294,24 @@ def write_translations(project: str, items: List[Dict[str, Any]], settings_path:
     """Write translations into the project: ``items`` are ``{block, string, text}``. The editor's save of chosen
     strings writes the translation files and the session, so the editor shows them on the next open. Unsaved edits
     of other strings in the session stay unsaved. A window that has the project open at the same time does not see
-    the change and overwrites it with its own next save."""
+    the change and overwrites it with its own next save. An item with ``old`` is written only while the string
+    still reads that way (``changed_since`` lists the others)."""
     window, handler = open_project(Path(project), settings_path, read_only=False)
     data = window.data_store.data
-    keys = []
+    keys, changed_since = [], []
     for item in items:
         b, s = int(item["block"]), int(item["string"])
         if not (0 <= b < len(data) and 0 <= s < len(data[b])):
             raise ValueError(f"string {b}/{s} is not in the project")
+        if "old" in item and handler.data_processor.get_current_string_text(b, s)[0] != item["old"]:
+            changed_since.append([b, s])
+            continue
         window.data_store.edited_data[(b, s)] = str(item["text"])
         keys.append((b, s))
+    extra = {"changed_since": changed_since} if changed_since else {}
+    if not keys:
+        return {"written": 0, **extra}
     window.data_store.unsaved_changes = True
     if not handler.data_processor.save_specific_edits(keys, ask_confirmation=False):
-        return {"written": 0, "error": "the save failed; see the Picoripi log"}
-    return {"written": len(keys)}
+        return {"written": 0, "error": "the save failed; see the Picoripi log", **extra}
+    return {"written": len(keys), **extra}

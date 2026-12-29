@@ -296,6 +296,43 @@ class GameRules(BaseGameRules):
             self.last_loaded_bmg = bmg
             return
 
+    # -- re-wrap of finished translations (core/reflow.py) ----------------------
+    # Window kinds the game fills with running text (signs, credits, location and boss names show lines as typed).
+    reflow_kinds = frozenset({0, 1, 5, 8, 9, 11, 13, 14, 15, 16})
+
+    def get_reflow_rules(self, block_idx: int, string_idx: int) -> Optional[Dict[str, Any]]:
+        attrs = self.get_message_attributes(block_idx, string_idx)
+        if not attrs or attrs.get("fuki_kind") not in self.reflow_kinds:
+            return None
+        return {"skip_page": self._reflow_skip_page, "grow": True, "hard_break": r"\{escape:0:0007[0-9a-fA-F]{4}\}",
+                "glue_left": r"\{escape:255:000000\}", "keep_first_line": attrs["fuki_kind"] == 9,  # "You got X!"
+                "measure_as": self._widest_names}
+
+    def _named_escape(self, group: str, data: str) -> bool:
+        spec = self.escape_catalog.get_spec(int(group), data)
+        return spec is not None and spec.name in ("PLAYER_NAME", "HORSE_NAME", "PLAYER_GENITIV", "HORSE_GENITIV")
+
+    def _widest_names(self, line: str) -> str:
+        """The line with every name the game inserts at eight letters, the most the player can type."""
+        line = re.sub(r"\{F:(?:Link|Epona)\}|\{PLAYER\}", "Лінкольн", line)
+        return re.sub(r"\{escape:(\d+):([0-9a-fA-F]+)\}",
+                      lambda m: "Лінкольн" if self._named_escape(*m.groups()) else m.group(0), line)
+
+    def _reflow_skip_page(self, page: str) -> Optional[str]:
+        if re.search(r"\{escape:0:(?:0008|0009|001e|001f|0033|0034)", page, re.I):
+            return "answer choices"
+        if re.search(r"\{escape:6:000[ab]|\{\*\}|\{tab\}", page, re.I):
+            return "a list with icons"
+        scales = [int(value, 16) for value in re.findall(r"\{escape:255:0001([0-9a-fA-F]{4})", page)]
+        scales += [int(value) for value in re.findall(r"\{scale:(\d+)\}", page)]
+        if any(value > 100 for value in scales) or "{escape:0:003d" in page:
+            return "enlarged text"
+        for group, data in re.findall(r"\{escape:(\d+):([0-9a-fA-F]+)\}", page):
+            spec = self.escape_catalog.get_spec(int(group), data)
+            if spec is not None and spec.render == "dynamic" and not self._named_escape(group, data):
+                return "a value the game fills in"
+        return None
+
     def get_dynamic_name_tags(self) -> dict:
         """Twilight Princess BMG dynamic name escape tags.
 

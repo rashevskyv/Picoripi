@@ -57,22 +57,9 @@ class AutofixWorker(WorkerThread):
         return ""
 
     def _get_font_map_for_string(self, block_idx: int, string_idx: int) -> dict:
-        metadata_key = (block_idx, string_idx)
-        string_meta = self.string_metadata.get(metadata_key, {})
-        custom_font_file = string_meta.get("font_file")
-        if not custom_font_file or custom_font_file == "default":
-            from utils.utils import resolve_string_layout
-            layout_font = resolve_string_layout(
-                getattr(self, 'game_rules_plugin', None), block_idx, string_idx).get("font_file")
-            if isinstance(layout_font, str) and layout_font:
-                custom_font_file = layout_font
-        if custom_font_file and custom_font_file != "default":
-            if custom_font_file in self.all_font_maps:
-                return self.all_font_maps[custom_font_file]
-            for key, f_map in self.all_font_maps.items():
-                if key.endswith("/" + custom_font_file):
-                    return f_map
-        return self.font_map
+        from utils.width import font_map_for_string
+        return font_map_for_string(self.all_font_maps, self.font_map, self.string_metadata.get((block_idx, string_idx)),
+                                   getattr(self, 'game_rules_plugin', None), block_idx, string_idx)
 
     def _get_string_thresholds(self, block_idx: int, string_idx: int) -> Tuple[int, int]:
         string_meta = self.string_metadata.get((block_idx, string_idx), {})

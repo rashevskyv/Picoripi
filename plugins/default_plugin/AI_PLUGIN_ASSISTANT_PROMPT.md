@@ -38,6 +38,9 @@ First, ask me these questions:
    - Should AutoFix wrap only by width, by sentence/page structure, or by game-specific rules?
      A game whose pages break with a control code, whose names are inserted by tags or whose answer
      lines must stay one per line wraps itself in `fit_text_to_window` (the AI translation calls it).
+   - Which windows re-flow their text, and which show it as typed (signs, letters, menus)? Which tags
+     force a break (a pause), and which pages must not be touched (answer choices, a value the game
+     fills in)? `get_reflow_rules` tells the re-wrap of finished translations this.
    - Can the font be read from the game files? Mark its `font_sources.json` entry `"preview": true`:
      widths and the preview then come from the game's own font.
 

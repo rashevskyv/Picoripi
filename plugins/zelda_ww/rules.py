@@ -19,7 +19,7 @@ from plugins.common.config_factory import problem_ids
 from plugins.common.msbt import Msbt
 from utils.logging_utils import log_debug, log_warning
 
-from . import graphic_pack, message_pack, messages, reference
+from . import graphic_pack, message_pack, messages, reference, reflow
 from .config import PROBLEM_DEFINITIONS
 from .tag_logic import process_segment_tags_aggressively_zww
 from .tag_manager import TagManager
@@ -288,6 +288,12 @@ class GameRules(BaseGameRules):
         if not term or not term.strip():
             return None
         return f"https://zeldawiki.wiki/wiki/Special:Search?search={urllib.parse.quote(term.strip())}"
+
+    def get_reflow_rules(self, block_idx: int, string_idx: int) -> Optional[Dict[str, Any]]:
+        found = self._message(block_idx, string_idx)
+        if not found or not found["dialogue"] or "Miiverse" in found["file"]:
+            return None
+        return reflow.rules_for(found["attributes"])
 
     # -- editor ----------------------------------------------------------------
 

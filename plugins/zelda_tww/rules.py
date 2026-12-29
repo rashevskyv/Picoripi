@@ -8,7 +8,9 @@ INF1 attributes and the per-window line width.  Sources: zeldaret/tww
 (``include/f_op/f_op_msg_mng.h``, ``src/f_op/f_op_msg_mng.cpp``, ``src/d/d_msg.cpp``).
 """
 import hashlib
+import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -20,7 +22,10 @@ from plugins.common.msbt import MAGIC as MSBT_MAGIC, Msbt
 from plugins.zelda_ww.tags import TAG_RE as HD_TAG_RE, from_editor, to_editor
 from plugins.zelda_bmg.rules import GameRules as TwilightPrincessRules
 
+from plugins.zelda_ww import messages as hd_messages
+from plugins.zelda_ww import reflow as hd_reflow
 from plugins.zelda_ww.family import HD_ONLY_FOLDER, SHARED_FOLDER
+from utils.utils import calculate_string_width
 from . import disc
 from .dol import DolResources
 from .tag_catalog import COLOR_NAMES, COLOR_TABLE, WW_CATALOG
@@ -54,6 +59,9 @@ TALK_WARN_WIDTH = 507
 ITEM_GET_WIDTH = 436
 ITEM_GET_WARN_WIDTH = 419
 _ITEM_GET = 9
+# The HD translation font of a family project, and what only HD text holds.
+_HD_FONT = "CKingMsg.json"
+_HD_SYNTAX = re.compile("[\\[\ue000-\uf8ff]")
 
 
 def decode_ww_attributes(info: bytes) -> Optional[Dict[str, int]]:
@@ -99,6 +107,7 @@ class GameRules(TwilightPrincessRules):
     _ITEM_WINDOW_KIND = _ITEM_GET
     _NON_CONVERSATIONAL_KINDS = {1, 2, 5, 6, 7, 9, 11, 13, 14}
     _SYSTEM_VOICE_KINDS = {2, 6, 9, 11, 13, 14}
+    reflow_kinds = frozenset({0, 1, 8, 9, 10, 13})      # textbox types with running text
     _WINDOW_SPEAKERS: Dict[int, str] = {}
 
     def __init__(self, main_window_ref=None):
@@ -336,7 +345,10 @@ class GameRules(TwilightPrincessRules):
         return context
 
     def get_string_layout(self, block_idx: int, string_idx: int) -> Optional[Dict[str, Any]]:
-        """Line width and lines per page from the message's own INF1 entry."""
+        """Line width and lines per page from the message's own INF1 entry (HD message: its balloon's box)."""
+        hd = self._hd_message(block_idx, string_idx)
+        if hd is not None:
+            return self._hd_layout(hd[1])
         attrs = self.get_message_attributes(block_idx, string_idx)
         if not attrs:
             return None
@@ -348,6 +360,70 @@ class GameRules(TwilightPrincessRules):
         if attrs["lines_per_page"]:
             layout["lines_per_page"] = attrs["lines_per_page"]
         return layout
+
+    # -- the HD messages of a family project --------------------------------------
+
+    def _hd_message(self, block_idx: int, string_idx: int) -> Optional[tuple]:
+        """``(MSBT path in the project, attributes)`` of a family project's HD message; None for any other block."""
+        manager = getattr(getattr(self, "mw", None), "project_manager", None)
+        project = getattr(manager, "project", None)
+        if project is None:
+            return None
+        index = (getattr(self.mw, "block_to_project_file_map", None) or {}).get(block_idx, block_idx)
+        if not 0 <= index < len(project.blocks):
+            return None
+        name = str(project.blocks[index].source_file or "").replace("\\", "/")
+        if not name.lower().endswith(".msbt"):
+            return None
+        path = manager.get_absolute_path(name)
+        cache = self.__dict__.setdefault("_hd_attributes", {})
+        if path not in cache:
+            try:
+                cache[path] = Msbt(Path(path).read_bytes()).section(b"ATR1")
+            except (OSError, ValueError, KeyError, IndexError):
+                cache[path] = b""
+        return name, hd_messages.attributes(cache[path], int(string_idx))
+
+    @staticmethod
+    def _hd_layout(attributes: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not attributes or attributes["balloon"] in hd_messages.LINE_BALLOONS:
+            return None
+        width = hd_messages.box_width(attributes["balloon"])
+        return {"warn_width": width, "max_width": width, "lines_per_page": hd_messages.LINES_PER_PAGE,
+                "font_file": _HD_FONT}
+
+    def calculate_string_width_override(self, text: str, font_map: dict, default_char_width: int = 6) -> Optional[int]:
+        """HD text ([tags] and icon characters, which GameCube text never holds) is measured with the HD icons."""
+        if not _HD_SYNTAX.search(text):
+            return super().calculate_string_width_override(text, font_map, default_char_width)
+        cached = self.__dict__.get("_hd_font")
+        if cached is None or cached[0] is not font_map:
+            path = Path(__file__).resolve().parent.parent / "zelda_ww" / "font_map.json"
+            icons = json.loads(path.read_text(encoding="utf-8"))
+            sequences = sorted((key for key in icons if len(key) > 1), key=len, reverse=True)
+            cached = self._hd_font = (font_map, {**font_map, **icons}, sequences)
+        return calculate_string_width(text, cached[1], default_char_width, icon_sequences=cached[2])
+
+    def get_reflow_rules(self, block_idx: int, string_idx: int) -> Optional[Dict[str, Any]]:
+        found = self._hd_message(block_idx, string_idx)
+        if found is None:
+            return super().get_reflow_rules(block_idx, string_idx)
+        name, attributes = found
+        # The shared messages follow the GameCube text (plugins/zelda_ww/family.py): they are re-wrapped there.
+        if name.startswith(SHARED_FOLDER + "/") or "Miiverse" in name:
+            return None
+        return hd_reflow.rules_for(attributes)
+
+    def get_reflow_companions(self, project_dir: str) -> List[str]:
+        """A GameCube member of a family: the family project shows its text in the HD windows."""
+        from plugins.zelda_ww.family import family_config, family_file_for
+
+        path = family_file_for(project_dir)
+        if path is None or family_config(project_dir):          # no family, or the family project itself
+            return []
+        config = json.loads(path.read_text(encoding="utf-8"))
+        project = path.parent / config["family_project"]["dir"] / "project.uiproj"
+        return [str(project)] if project.is_file() else []
 
     def get_preview_window_style(self, block_idx: Optional[int] = None,
                                  string_idx: Optional[int] = None) -> Optional[Dict[str, Any]]:

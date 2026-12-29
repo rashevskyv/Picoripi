@@ -316,6 +316,21 @@ def resolve_string_layout(game_rules, block_idx, string_idx) -> dict:
         return {}
     return layout if isinstance(layout, dict) else {}
 
+def font_map_for_string(all_font_maps: dict, default_map: dict, string_meta, game_rules,
+                        block_idx, string_idx) -> dict:
+    """The font one string is drawn with: its own setting, else the plugin's layout, else the default map."""
+    name = (string_meta or {}).get("font_file")
+    if not name or name == "default":
+        name = resolve_string_layout(game_rules, block_idx, string_idx).get("font_file")
+    if isinstance(name, str) and name and name != "default":
+        if name in all_font_maps:
+            return all_font_maps[name]
+        for key, font_map in all_font_maps.items():
+            if key.endswith("/" + name):
+                return font_map
+    return default_map
+
+
 def resolve_width_limits(string_meta, game_rules, block_idx, string_idx,
                          default_warn, default_max, tolerance_percent=None) -> Tuple[int, int]:
     """Resolve (warn_width, max_width) for one string.

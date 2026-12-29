@@ -24,6 +24,7 @@ from core.family_projects.align import key_hash
 from core.family_projects.store import Family as EngineFamily, fanout, links
 from plugins.common.msbt import Msbt
 from utils.atomic_io import atomic_write_bytes
+from utils.logging_utils import log_warning
 
 from . import family_tags as ft
 from .tags import from_editor, to_editor
@@ -380,12 +381,42 @@ def _copy_missing_subsets(family: FamilyScan, source_root: Path, translation_roo
     return copied
 
 
+_SESSION_FILES = (".picoripi_session", ".picoripi_session.json", ".picoripi_session.clean")
+
+
+def _forget_session(project_dir: Path) -> Optional[str]:
+    """The sync rewrote translation files of this project behind its saved session, which would show, and later
+    save, the old text. The session is moved aside, so the next open reads the files. A session with unsaved edits
+    stays; the returned warning says so."""
+    import json
+    import os
+    import pickle
+
+    paths = [project_dir / name for name in _SESSION_FILES if (project_dir / name).is_file()]
+    try:
+        snapshots = [json.loads(p.read_text(encoding="utf-8")) if p.suffix == ".json" else pickle.loads(p.read_bytes())
+                     for p in paths if p.suffix != ".clean"]    # the editor's own files
+        if any(s.get("edited_data") or s.get("unsaved_changes") for s in snapshots):
+            return f"{project_dir}: the saved session has unsaved edits and keeps the old Shared text"
+    except Exception as error:    # an unreadable session is left for the editor to judge
+        return f"{project_dir}: the saved session was not read ({error}) and may hold old Shared text"
+    for path in paths:
+        os.replace(path, path.with_name(path.name + ".before_sync.bak"))
+    return None
+
+
 def run_sync(config: dict, root: Path) -> Tuple[Dict[str, int], int, List[str]]:
     """``sync`` and the HD output. Returns (counts, HD files written, warnings)."""
     fam = config["family_project"]
     sources = [str((root / entry).resolve()) for entry in config["sources"]]
     family = scan_family(sources, str(root / fam["dir"]), config.get("separate", ()))
     store, warnings, counts = sync(family, root, config)
+    for direction, folder in (("to_hd", fam["dir"]), ("from_hd", config.get("gc_project"))):
+        if counts[direction] and folder:
+            note = _forget_session(root / folder)
+            if note:
+                log_warning(note, category="file_ops")
+                warnings.append(note)
     written, hd_warnings = write_hd_output(family, store, root / fam["translation"],
                                            root / config.get("hd_output", "family_out/hd/Message"))
     return counts, written, warnings + hd_warnings

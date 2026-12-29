@@ -1,6 +1,8 @@
 All notable changes to the **Picoripi** project will be documented in this file.
 
 ## [Unreleased]
+- New **re-wrap of finished translations** (`python -m mcp_server.reflow <project>`, MCP `reflow_translations`): better line breaks by rule, without a model — no hanging short words, lone words or lines split like the English, every line inside its window; words, tags and pages stay, and a window width the originals never come near is not trusted. A dry run writes a report that also lists too-wide strings whose lines are shown as typed; `--write` backs the files up first. Wind Waker (GameCube and HD) and Twilight Princess describe their windows; new plugin hooks `get_reflow_rules` and `get_reflow_companions`. `write_translations` items may carry `old` to skip a string that changed meanwhile.
+- **Wind Waker family**: after a sync rewrites the other edition's files, that project's saved session is moved aside (`*.before_sync.bak`), so it no longer shows the old text and a later save there cannot bring it back. A session with unsaved edits stays.
 - New `examples/projects`: ready projects of 134 game editions as shared-project packages (project file only, no game files or translation); import one with **Import shared project...**. Wiki: Project Manager → Example projects.
 - **MadWorld**: Ukrainian text in the built game no longer has stray strokes above and beside letters. The new font atlas packs letters with the game's 3-pixel empty border and makes each letter's picture as large as the game draws it. A `-`, quote or `…` the subtitle font lacks now stands on the middle of the line. Rebuild the ISO to get the fix.
 - **Font Editor**: new **Auto-detect All Widths** button; the MadWorld message fonts now preview with the game's letter spacing.

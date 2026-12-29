@@ -738,6 +738,28 @@ class BaseGameRules:
         """
         return None
 
+    def get_reflow_rules(self, block_idx: int, string_idx: int) -> Optional[Dict[str, Any]]:
+        """How the re-wrap of finished translations (``core/reflow.py``) may treat one string.
+
+        None: the window shows the lines as typed (a sign, a letter, a menu); keep them. Else a dict, every key
+        optional: ``skip_page(page) -> reason`` or None; ``grow`` (a page may use all its lines per page, not
+        only as many as it or the original had); ``hard_break`` (regex of tags next to which a break stays);
+        ``glue_left`` (regex of tags that take no space before them); ``keep_first_line`` (bool);
+        ``measure_as(line) -> line`` (names the game inserts, at their widest).
+
+        Default: only pages without any tag or control code are re-broken, because the plugin has not said what
+        its tags do.
+        """
+        marked = re.compile(r"[\[\]{}<>\\%$@#|^_▶▷■□]")
+        return {"skip_page": lambda page: "tags the plugin does not describe" if marked.search(page) else None}
+
+    def get_reflow_companions(self, project_dir: str) -> List[str]:
+        """Other project files that show the same words: a re-wrap of this project must fit their windows too.
+
+        For a game with two editions sharing their text (``after_project_saved``). Default: none.
+        """
+        return []
+
     def get_text_fit_problems_for_string(self, block_idx: int, string_idx: int, text: str) -> List[str]:
         """The layout problems that stop ``text`` from fitting the place ``(block_idx, string_idx)`` (D46).
 
