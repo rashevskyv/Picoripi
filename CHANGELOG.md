@@ -1,6 +1,7 @@
 All notable changes to the **Picoripi** project will be documented in this file.
 
 ## [Unreleased]
+- **Splatoon Raiders**: the width check now limits a menu or list string by the widest official text of the same box, not of the same message; most earlier warnings were false.
 - New `examples/projects`: ready projects of 134 game editions as shared-project packages (project file only, no game files or translation); import one with **Import shared project...**. Wiki: Project Manager → Example projects.
 - **MadWorld**: Ukrainian text in the built game no longer has stray strokes above and beside letters. The new font atlas packs letters with the game's 3-pixel empty border and makes each letter's picture as large as the game draws it. A `-`, quote or `…` the subtitle font lacks now stands on the middle of the line. Rebuild the ISO to get the fix.
 - **Font Editor**: new **Auto-detect All Widths** button; the MadWorld message fonts now preview with the game's letter spacing.
