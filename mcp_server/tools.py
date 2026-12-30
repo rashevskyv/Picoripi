@@ -124,6 +124,16 @@ class _FitProject:
                 log_debug(f"check_fit: font {source.label} skipped: {error}")
                 continue
             self.font_maps.setdefault(Path(source.member or source.name).name, font.to_font_map(translation_map or None))
+        self.editor = None
+        if not self.font_maps:   # no GameCube font: the editor's own fonts and per-string windows
+            from mcp_server.translate import open_project
+            try:
+                window = open_project(project)[0]
+            except Exception as error:  # a project the editor cannot open is still checked for tags
+                log_debug(f"check_fit: project not opened: {error}")
+            else:
+                if window.all_font_maps:   # ``window.font_map`` alone can be a generic table, not the game's
+                    self.editor, self.rules = window, window.current_game_rules
         self._bmgs: Dict[int, Any] = {}
 
     def source_bmg(self, block: int):
@@ -155,9 +165,10 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
     window of that message, line count against lines per page, the plugin's problem rules and the tag check.
 
     ``items``: ``[{"block": 0, "string": 12, "text": "..."}]``. Reads files only; the open window is not used.
+    ``width_checked`` false means no font of the game was found, so the pixel numbers are not real.
     """
     from handlers.analyzer_context import analyzer_string_context
-    from utils.width import calculate_string_width, resolve_width_limits
+    from utils.width import calculate_string_width, font_map_for_string, measure_width, resolve_width_limits
 
     key = str(Path(project).resolve())
     fit = _FIT_CACHE.get(key)
@@ -170,6 +181,11 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
     default_max = int(fit.settings.get("game_dialog_max_width_pixels") or 300)
     default_lines = int(fit.settings.get("lines_per_page") or 0)
     first_font = next(iter(fit.font_maps.values()), {})
+    window, metadata = fit.editor, {}
+    if window:
+        default_warn = window.line_width_warning_threshold_pixels
+        default_max = window.game_dialog_max_width_pixels
+        metadata = getattr(window, "string_metadata", None) or {}
     results = []
     for item in items:
         block, string, text = int(item["block"]), int(item["string"]), str(item.get("text", ""))
@@ -182,8 +198,12 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
             if 0 <= string < len(bmg.messages):
                 source = rules.msg_to_editor_text(bmg.messages[string]) if hasattr(rules, "msg_to_editor_text") else ""
         layout = (rules.get_string_layout(block, string) if hasattr(rules, "get_string_layout") else None) or {}
-        warn, hard = resolve_width_limits({}, rules, block, string, default_warn, default_max)
-        font_map = fit.font_maps.get(str(layout.get("font_file") or ""), first_font)
+        meta = metadata.get((block, string), {})
+        warn, hard = resolve_width_limits(meta, rules, block, string, default_warn, default_max)
+        if window:
+            font_map = font_map_for_string(window.all_font_maps, window.font_map, meta, rules, block, string)
+        else:
+            font_map = fit.font_maps.get(str(layout.get("font_file") or ""), first_font)
         lines = []
         with analyzer_string_context(analyzer, block, string):   # a plugin may measure in the font of this message
             # A game with window context measures the whole message at once (one number per line); else each line alone.
@@ -191,6 +211,9 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
             for index, line in enumerate(text.split("\n")):
                 if whole is not None and index < len(whole):
                     width = whole[index]
+                elif window:
+                    width = measure_width(rules, rules.replace_aliases_with_tags(line), font_map,
+                                          window.icon_sequences, window.default_tag_mappings)
                 else:
                     width = rules.calculate_string_width_override(line, font_map) if hasattr(rules, "calculate_string_width_override") else None
                 if width is None:
@@ -206,7 +229,7 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
             "lines": lines, "ok": not found and not any(line["over_max"] for line in lines),
             "problems": [{"id": pid, "name": (definitions.get(pid) or {}).get("name", "")} for pid in found],
         })
-    return {"source": "fresh", "width_checked": bool(fit.font_maps), "items": results}
+    return {"source": "fresh", "width_checked": bool(fit.font_maps or fit.editor), "items": results}
 
 
 def scan_string(plugin: str, text: str, source_text: str = "", width_threshold: int = 280) -> Dict[str, Any]:
