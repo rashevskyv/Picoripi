@@ -64,10 +64,16 @@ class _Project:
         """The editor's lines with the game's own tag codes (aliases undone), which the plugin rules read."""
         return self.rules.replace_aliases_with_tags(editor_text_for_layout(stored, self.rules))
 
+    def font(self, b: int, s: int) -> Dict[str, Any]:
+        """The editor's width table for this string."""
+        window = self.window
+        meta = (getattr(window, "string_metadata", None) or {}).get((b, s), {})
+        return font_map_for_string(window.all_font_maps, window.font_map, meta, self.rules, b, s)
+
     def box(self, b: int, s: int, measure_as: Callable[[str], str]) -> Box:
         window = self.window
         meta = (getattr(window, "string_metadata", None) or {}).get((b, s), {})
-        font = font_map_for_string(window.all_font_maps, window.font_map, meta, self.rules, b, s)
+        font = self.font(b, s)
         warn, maximum = resolve_width_limits(meta, self.rules, b, s, window.line_width_warning_threshold_pixels,
                                              window.game_dialog_max_width_pixels)
         icons, mappings = window.icon_sequences, window.default_tag_mappings
@@ -156,6 +162,13 @@ def reflow_project(project: str, write: bool = False, also: Sequence[str] = ()) 
     checked = measured = 0
     for b, s, stored in main.strings():
         checked += 1
+        # A table with letters, but not all of this text's, measures by guesses: such lines are neither moved nor
+        # judged. A table without any letter (no font of the game at all) is left to the window widths set by hand.
+        font = main.font(b, s)
+        if any(len(c) == 1 and c.isalpha() for c in font) and any(
+                c.isalpha() and c not in font for c in re.sub(ANY_TAG_PATTERN_STR, "", main.canonical(stored))):
+            skipped["the font width table lacks letters of the text"] += 1
+            continue
         source = str(main.data[b][s])
         found = rules.get_reflow_rules(b, s)
         # A plugin that describes its windows decides; else the editor's guess from the original's lines does.

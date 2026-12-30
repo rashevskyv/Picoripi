@@ -38,6 +38,16 @@ def test_a_dry_run_reports_and_writes_nothing(tmp_path):
     assert FIXED in reflow.report_html(result)
 
 
+def test_letters_without_a_width_keep_their_lines(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    monkeypatch.setattr(reflow._Project, "font", lambda self, b, s: {"a": {"width": 8}})
+
+    result = reflow.reflow_project(str(project))
+
+    assert result["changes"] == []
+    assert result["skipped_strings"] == {"the font width table lacks letters of the text": 1}
+
+
 def test_a_too_wide_line_that_is_shown_as_typed_is_listed(tmp_path, monkeypatch):
     project = _project(tmp_path)
     translate.write_translations(str(project), [{"block": 0, "string": 1, "text": "Приходь " * 20}])
