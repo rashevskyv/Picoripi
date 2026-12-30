@@ -362,7 +362,10 @@ def test_majoras_mask_3d_font_edits_and_saves_through_the_plugin_source(tmp_path
     data = found[0].read_original()
     metadata, sheets = font_formats.extract("gzf", data)
     shipped = json.loads((ROOT / "plugins" / "zelda_mm3d" / "fonts" / "ltn16.json").read_text(encoding="utf-8"))
-    assert font_formats.font_map(metadata) == shipped
+    # the shipped table measures the translation: retail widths, plus what the translated font changes
+    retail = font_formats.font_map(metadata)
+    assert {char for char in retail if shipped.get(char) != retail[char]} == {"’"}
+    assert set(shipped) - set(retail) == set("ҐЄІЇґєії")
     # the retail font has Russian Cyrillic but not the Ukrainian letters
     chars = font_formats.char_map(metadata)
     assert "Ж" in chars and not set("ҐЄІЇґєії") & set(chars)

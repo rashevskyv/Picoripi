@@ -9,7 +9,7 @@ import pytest
 
 from core.formats import SaveContext
 from plugins.testing import check_loads, check_round_trip, check_validator, load_rules
-from plugins.zelda_mm3d import gmsg
+from plugins.zelda_mm3d import gmsg, reflow
 from plugins.zelda_mm3d.rules import split_blocks
 
 MM3D = romhacking_root.under('Zelda\\Majoras Mask\\3D - 3DS')
@@ -169,3 +169,13 @@ def test_the_imported_ukrainian_translation_loads():
     blocks, _names = load_rules("zelda_mm3d").load_data_from_json_obj(data)
     assert sum(len(b) for b in blocks) == 6152
     assert sum(1 for b in blocks for t in b if any("а" <= ch <= "я" for ch in t)) > 6000
+
+
+def test_rewrap_rules_cover_running_text_boxes_only():
+    rules = reflow.rules_for({"textbox_type": 0}, "Dialogue")
+
+    assert reflow.rules_for({"textbox_type": 0}, "Staff credits") is None
+    assert reflow.rules_for({"textbox_type": 129}, "Dialogue") is None
+    assert rules["skip_page"]("Так{delay:10}{color:red}ні{color:default}{box-break}") is None
+    assert rules["skip_page"]("{choices:2}Так\nНі") == "answer choices"
+    assert rules["skip_page"]("Маєш {number} рупій.") == "a value the game fills in"

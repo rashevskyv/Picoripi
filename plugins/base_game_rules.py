@@ -745,7 +745,10 @@ class BaseGameRules:
         optional: ``skip_page(page) -> reason`` or None; ``grow`` (a page may use all its lines per page, not
         only as many as it or the original had); ``hard_break`` (regex of tags next to which a break stays);
         ``glue_left`` (regex of tags that take no space before them); ``keep_first_line`` (bool);
-        ``measure_as(line) -> line`` (names the game inserts, at their widest).
+        ``measure_as(line) -> line`` (names the game inserts, at their widest); ``page_break`` (regex of the tag
+        that ends a text box: boxes are the pages, instead of a fixed number of lines or blank lines);
+        ``line_prefix`` (regex of a tag that opens every line of a box, such as centring: put on every new line);
+        ``warn_width`` (the widest line to lay out, when the original stays well inside what the window accepts).
 
         Default: only pages without any tag or control code are re-broken, because the plugin has not said what
         its tags do.

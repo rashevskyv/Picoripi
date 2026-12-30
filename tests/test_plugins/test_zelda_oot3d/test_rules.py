@@ -9,7 +9,7 @@ import pytest
 import romhacking_root
 from core.formats import SaveContext
 from plugins.testing import check_loads, check_round_trip, check_validator, load_rules
-from plugins.zelda_oot3d import qm
+from plugins.zelda_oot3d import qm, reflow
 from plugins.zelda_oot3d.rules import CODE_BIN, read_name, write_name
 
 OOT3D = ("Zelda", "Ocarina of Time", "3D - 3DS")      # under the RomHacking root
@@ -211,3 +211,13 @@ def test_real_keyboards_and_default_name():
     code = romhacking_root.path(*CODE_BIN_FILE).read_bytes()
     assert rules.load_data_from_json_obj(code)[0] == [["Link"]]
     assert rules.save_data_to_json_obj([["Link"]], {}) == code
+
+
+def test_rewrap_rules_cover_running_text_boxes_only():
+    rules = reflow.rules_for({"textbox_type": 0}, "Dialogue")
+
+    assert reflow.rules_for({"textbox_type": 0}, "Sign text") is None
+    assert reflow.rules_for({"textbox_type": 6}, "Dialogue") is None
+    assert rules["skip_page"]("{center}{unskippable}{color:red}Так{color:default}{box-break}") is None
+    assert rules["skip_page"]("{center}{item-icon:45}Яйце!") == "an item icon"
+    assert rules["skip_page"]("Зараз лише {time}!") == "a value the game fills in"

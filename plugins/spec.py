@@ -177,8 +177,8 @@ HOOK_GROUPS: Tuple[Tuple[str, Tuple[Hook, ...]], ...] = (
         Hook("fit_text_to_window", "A translation re-wrapped with the game's own line and page breaks; None: the "
              "generic wrapping.", call=("text", 0, 0), **_STR_OR_NONE),
         Hook("get_reflow_rules", "What the re-wrap of finished translations (python -m mcp_server.reflow) may do with "
-             "a string: a dict with skip_page, grow, hard_break, glue_left, keep_first_line, measure_as; None: its "
-             "lines are shown as typed.", call=(0, 0), returns=dict, optional=True),
+             "a string: a dict with skip_page, grow, hard_break, glue_left, keep_first_line, measure_as, page_break, "
+             "line_prefix, warn_width; None: its lines are shown as typed.", call=(0, 0), returns=dict, optional=True),
         Hook("get_reflow_companions", "Project files of other editions that show the same words: re-wrapped lines must "
              "fit their windows too.", call=("",), returns=list),
         Hook("get_duplicate_context_for_string", "The context that decides whether a repeated text may share one "

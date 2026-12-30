@@ -54,6 +54,30 @@ def test_the_next_page_starts_where_it_did():
     assert new.split("\n")[4] == "Друга сторінка."
 
 
+def test_a_game_box_is_a_page_and_gets_no_padding():
+    text = "Ми рушаємо на\nсам\nпівніч.{box}\n\nДруга скринька."
+
+    new, _ = _reflow(text, 30, page_break=r"\{box\}")
+
+    assert new == "Ми рушаємо на сам північ.{box}\n\nДруга скринька."
+
+
+def test_a_tag_that_opens_every_line_goes_on_the_new_lines():
+    new, _ = _reflow("{c}Ми рушаємо на\n{c}сам\n{c}північ.", 30, line_prefix=r"\{c\}")
+    mixed = "{c}Ми рушаємо на\nсам\nпівніч."
+
+    assert new == "{c}Ми рушаємо на сам північ."
+    assert _reflow(mixed, 30, line_prefix=r"\{c\}")[0] == mixed
+
+
+def test_the_plugin_can_lay_out_narrower_than_the_window_accepts():
+    text = "Один два три чотири п’ять шість сім вісім дев’ять десять."
+
+    new, _ = _reflow(text, 40, grow=True, warn_width=25)
+
+    assert len(new.split("\n")) == 3 and all(len(line) <= 25 for line in new.split("\n"))
+
+
 def test_blank_line_pages_keep_their_separators():
     text = "Ми рушаємо на\nсам\nпівніч.\n\nДруга сторінка."
 

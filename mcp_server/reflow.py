@@ -188,8 +188,10 @@ def reflow_project(project: str, write: bool = False, also: Sequence[str] = ()) 
         if wide:
             rewording.append({**where, "text": new, "over": max(page["too_wide"] for page in wide)})
         data = rules.convert_editor_text_to_data(new)
-        # Only spaces and line breaks may differ (compared as laid out: a stored break can be the text "\n").
-        if data != stored and "".join(new.split()) == "".join(text.split()):
+        # Only spaces, line breaks and the tag every line opens with may differ (compared as laid out: a stored
+        # break can be the text "\n").
+        prefix = found.get("line_prefix") or r"(?!)"
+        if data != stored and "".join(re.sub(prefix, "", new).split()) == "".join(re.sub(prefix, "", text).split()):
             # A window that no plugin describes may have no pages: the padding of a page would be a real gap.
             if not described and _empty_lines(new) > _empty_lines(text):
                 skipped["a shorter page would add an empty line"] += 1

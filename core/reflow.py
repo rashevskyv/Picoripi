@@ -8,7 +8,7 @@ The word lists are for Ukrainian, as in ``core.typesetter``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from core.tag_utils import ANY_TAG_PATTERN_STR
@@ -284,8 +284,19 @@ def _tidy(lines: List[str], page: str, glue_left: Optional[str]) -> List[str]:
     return tidy
 
 
-def _page_spans(lines: Sequence[str], lines_per_page: Optional[int]) -> List[Tuple[int, int]]:
-    """``(start, end)`` of every page: fixed pages of ``lines_per_page`` lines, else runs between blank lines."""
+def _page_spans(lines: Sequence[str], lines_per_page: Optional[int],
+                page_break: Optional[str] = None) -> List[Tuple[int, int]]:
+    """``(start, end)`` of every page: the game's boxes when ``page_break`` marks the line that ends one, else
+    fixed pages of ``lines_per_page`` lines, else runs between blank lines."""
+    if page_break:
+        spans, start = [], 0
+        for index, line in enumerate(lines):
+            if start == index and not line.strip():
+                start = index + 1        # empty lines between two boxes belong to neither
+            elif re.search(page_break, line):
+                spans.append((start, index + 1))
+                start = index + 1
+        return spans + ([(start, len(lines))] if start < len(lines) else [])
     if lines_per_page:
         return [(i, min(i + lines_per_page, len(lines))) for i in range(0, len(lines), lines_per_page)]
     spans, start = [], 0
@@ -307,9 +318,14 @@ def reflow_text(text: str, source: str, lines_per_page: Optional[int], boxes: Se
     lines = text.split("\n")
     out = list(lines)
     original = source.split("\n")
-    source_pages = [original[a:b] for a, b in _page_spans(original, lines_per_page)]
+    page_break, prefix = options.get("page_break"), options.get("line_prefix")
+    source_pages = [original[a:b] for a, b in _page_spans(original, lines_per_page, page_break)]
     measure_as = options.get("measure_as") or _same
-    spans = _page_spans(lines, lines_per_page)
+    spans = _page_spans(lines, lines_per_page, page_break)
+    if page_break and len(source_pages) != len(spans):
+        source_pages = []                   # other boxes than the original's: none can be paired
+    if options.get("warn_width"):
+        boxes = [replace(box, warn=min(box.warn, options["warn_width"])) for box in boxes]
     report: List[Dict[str, Any]] = []
     for number, (start, end) in reversed(list(enumerate(spans))):     # from the end: a page may change its length
         page = lines[start:end]
@@ -320,11 +336,20 @@ def reflow_text(text: str, source: str, lines_per_page: Optional[int], boxes: Se
             continue
         english = source_pages[number] if number < len(source_pages) else []
         whole = "\n".join(page)
+        mark, mixed = "", False
+        if prefix:                          # a tag that opens every line: laid out without it, then put back
+            starts = [re.match(prefix, line) for line in body]
+            if all(starts) and len({found.group() for found in starts}) == 1:
+                mark = starts[0].group()
+                body = [line[len(mark):] for line in body]
+            mixed = any(re.search(prefix, line) for line in body)
         head: List[str] = []
         if options.get("keep_first_line") and len(body) > 1 and _ending(body[0]).endswith(("!", ".")):
             head, body = body[:1], body[1:]
         skip = options.get("skip_page")
         kept = skip(whole) if skip else None
+        if not kept and mixed:
+            kept = "lines start differently"
         if not kept and any(not _plain(line).strip() for line in body):
             kept = "blank line inside the page"
         if not kept and len(body) > 1 and (_is_list(body, boxes[0]) or _has_title(english)):
@@ -346,9 +371,9 @@ def reflow_text(text: str, source: str, lines_per_page: Optional[int], boxes: Se
         entry: Dict[str, Any] = {"page": number + 1}
         if why and new != body:
             new = _tidy(new, whole, options.get("glue_left"))
-            result = head + new
+            result = [mark + line for line in head + new]
             padding = len(page) - len(head) - len(body)              # the page's own empty lines
-            if lines_per_page and number < len(spans) - 1:
+            if lines_per_page and not page_break and number < len(spans) - 1:
                 padding = len(page) - len(result)                    # the next page must start where it did
             out[start:end] = result + [""] * max(0, padding)
             entry.update(lines=[len(head) + len(body), len(result)], why=why)

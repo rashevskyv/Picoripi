@@ -19,7 +19,7 @@ from plugins.base_game_rules import BaseGameRules
 from utils.logging_utils import log_debug, log_warning
 from utils.utils import clean_spaces
 
-from . import gmsg
+from . import gmsg, reflow
 from .config import DEFAULT_LINES_PER_PAGE, PLUGIN_PREFIX, PROBLEM_DEFINITIONS
 from .tag_manager import TagManager
 
@@ -243,6 +243,13 @@ class GameRules(BaseGameRules):
         if not self._message(block_idx, string_idx):
             return None
         return {"warn_width": MAX_LINE_WIDTH, "max_width": MAX_LINE_WIDTH, "font_file": FONT_FILE}
+
+    def get_reflow_rules(self, block_idx: int, string_idx: int) -> Optional[Dict[str, Any]]:
+        found = self._message(block_idx, string_idx)
+        if not found:
+            return None
+        messages, index = found
+        return reflow.rules_for(messages.attributes(index), BLOCKS[block_of(messages.ids[index])][2])
 
     def calculate_string_width_override(self, text: str, font_map: dict, default_char_width: int = 10) -> Optional[int]:
         """Widest line in font advances; tags take no room (plural forms count both)."""

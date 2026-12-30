@@ -41,6 +41,8 @@ First, ask me these questions:
    - Which windows re-flow their text, and which show it as typed (signs, letters, menus)? Which tags
      force a break (a pause), and which pages must not be touched (answer choices, a value the game
      fills in)? `get_reflow_rules` tells the re-wrap of finished translations this.
+   - Does a tag end a text box (`page_break`), and does a tag open every line of a box (`line_prefix`)?
+     Without `page_break`, a page is a fixed number of lines, and the re-wrap can pad it with empty lines.
    - Can the font be read from the game files? Mark its `font_sources.json` entry `"preview": true`:
      widths and the preview then come from the game's own font.
 
