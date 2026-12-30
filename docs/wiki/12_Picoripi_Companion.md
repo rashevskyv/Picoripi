@@ -169,7 +169,7 @@ Add it to the agent's MCP configuration with the command `python -m mcp_server` 
 
 - The server reads files on disk. Edits that Picoripi has not saved are not visible.
 - `list_issues` shows the last scan, with its time. It does not scan again. Open the project in Picoripi to refresh it.
-- `scan_string` does not measure line width, because the font map is not loaded. `check_fit` measures it: it reads the project's translation font and the original message. `width_checked: false` in its answer means that no font of the game was found: the pixel numbers are not real then. A letter that the font's width table does not hold gets a guessed width.
+- `scan_string` does not measure line width, because the font map is not loaded. `check_fit` measures it: it reads the project's translation font and the original message. `width_checked: false` in its answer means that the pixel numbers are not real. Either no font of the game was found, or the font's width table does not hold the letters in `missing_letters`.
 - The same check runs without MCP: `python -m mcp_server.check_fit <project.uiproj> <items.json> [--failed]`.
 
 <!-- wiki-nav -->

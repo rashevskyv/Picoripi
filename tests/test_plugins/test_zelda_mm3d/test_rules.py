@@ -1,5 +1,6 @@
 """Majora's Mask 3D plugin: GMSG load/save, control-code tags, references; the real files of the workspace when
 they are here."""
+import json
 import romhacking_root
 import struct
 from pathlib import Path
@@ -38,6 +39,11 @@ def test_plugin_loads_and_validates():
     assert rules.get_display_name() == "Zelda: Majora's Mask 3D"
     assert ".gmsg" in {e for f in rules.get_file_formats() for e in f.extensions}
     check_validator("zelda_mm3d")
+
+
+def test_width_table_has_the_ukrainian_letters():
+    table = json.loads((Path(__file__).parents[3] / "plugins/zelda_mm3d/fonts/ltn16.json").read_text(encoding="utf-8"))
+    assert all(char in table for char in "ҐЄІЇґєії’")    # a missing width is guessed: false overflows
 
 
 def test_gmsg_layout():

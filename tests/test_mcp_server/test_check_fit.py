@@ -43,6 +43,9 @@ def test_check_fit_measures_a_game_without_bfn_fonts_with_the_editor_font(tmp_pa
     assert result["width_checked"] is True
     assert result["items"][0]["lines"][0]["px"] == 400 and result["items"][0]["lines"][0]["over_max"] is True
 
+    guessed = tools.check_fit(str(project), [{"block": 0, "string": 0, "text": "WЖ"}])   # no width for "Ж"
+    assert guessed["width_checked"] is False and guessed["missing_letters"] == "Ж"
+
 
 def test_check_fit_rules_see_the_project_and_the_measured_string(tmp_path):
     """A plugin that finds a block's file through the project manager (TotK family) can do so in a fit check,

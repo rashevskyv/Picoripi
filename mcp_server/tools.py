@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -165,8 +166,10 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
     window of that message, line count against lines per page, the plugin's problem rules and the tag check.
 
     ``items``: ``[{"block": 0, "string": 12, "text": "..."}]``. Reads files only; the open window is not used.
-    ``width_checked`` false means no font of the game was found, so the pixel numbers are not real.
+    ``width_checked`` false means the pixel numbers are not real: no font of the game was found, or its width
+    table has no entry for the letters listed in ``missing_letters``.
     """
+    from core.tag_utils import ANY_TAG_PATTERN_STR
     from handlers.analyzer_context import analyzer_string_context
     from utils.width import calculate_string_width, font_map_for_string, measure_width, resolve_width_limits
 
@@ -186,6 +189,7 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
         default_warn = window.line_width_warning_threshold_pixels
         default_max = window.game_dialog_max_width_pixels
         metadata = getattr(window, "string_metadata", None) or {}
+    missing: set = set()    # letters the editor's width table does not hold: their width is a guess
     results = []
     for item in items:
         block, string, text = int(item["block"]), int(item["string"]), str(item.get("text", ""))
@@ -202,6 +206,8 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
         warn, hard = resolve_width_limits(meta, rules, block, string, default_warn, default_max)
         if window:
             font_map = font_map_for_string(window.all_font_maps, window.font_map, meta, rules, block, string)
+            plain = re.sub(ANY_TAG_PATTERN_STR, "", rules.replace_aliases_with_tags(text))
+            missing.update(char for char in plain if char.isalpha() and char not in font_map)
         else:
             font_map = fit.font_maps.get(str(layout.get("font_file") or ""), first_font)
         lines = []
@@ -229,7 +235,10 @@ def check_fit(project: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
             "lines": lines, "ok": not found and not any(line["over_max"] for line in lines),
             "problems": [{"id": pid, "name": (definitions.get(pid) or {}).get("name", "")} for pid in found],
         })
-    return {"source": "fresh", "width_checked": bool(fit.font_maps or fit.editor), "items": results}
+    result = {"source": "fresh", "width_checked": bool(fit.font_maps or fit.editor) and not missing, "items": results}
+    if missing:
+        result["missing_letters"] = "".join(sorted(missing))
+    return result
 
 
 def scan_string(plugin: str, text: str, source_text: str = "", width_threshold: int = 280) -> Dict[str, Any]:
