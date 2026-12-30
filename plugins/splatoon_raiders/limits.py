@@ -18,8 +18,8 @@ plugins.splatoon_raiders.limits <romfs folder>``, which needs ``Mals/``, ``Layou
   run over the speaker's portrait; the measured widths match the screenshots within 1 %. The target is the pane
   (896 px), the hard limit the widest official talk line (937 px; 3-6 lines per language are over 896).
 - Everything else. The box is not known, so the limit is the widest line any official Latin-script language
-  (US/EU English, French, Spanish, German, Italian, Dutch) gives the same label in SpMain at 36 px: the game shows
-  each of them.
+  (US/EU English, French, Spanish, German, Italian, Dutch) gives any label of the same box (``box_class``) in SpMain
+  at 36 px: the game shows each of them there. One label's own official width is far stricter than its box.
 
 A pane whose official text is up to 10 % wider than the pane (the layout shrinks such text) gets the wider of the
 two as its hard limit and the pane width as the target. Official text much wider than the pane means the pane is
@@ -79,6 +79,30 @@ def line_width(text: str, font: str = DEFAULT_FONT, em: float = DEFAULT_EM) -> f
     return sum(advances.get(ch, 1000) for ch in plain(text)) * em / 1000.0
 
 
+_KINDS = ("Name", "Behavior", "Defeat", "Habitat", "main", "sub", "TwoLine")
+
+
+def box_class(member: str, label: str) -> Tuple[str, str]:
+    """The labels that share one box: a member's list of items, split by the kind a label names."""
+    if member.startswith("LogicMsg/"):  # one radio/hint window; the labels are UUIDs
+        return "LogicMsg", ""
+    if member.startswith("LayoutMsg/"):  # a label names a pane
+        return member, re.sub(r"\d+", "#", label)
+    tokens = label.split("_")
+    kind = "Btn" if tokens[0].startswith("Btn") else "_".join(t for t in tokens if t in _KINDS)
+    return member, kind
+
+
+@lru_cache(maxsize=1)
+def _class_widths() -> Dict[Tuple[str, str], int]:
+    widest: Dict[Tuple[str, str], int] = {}
+    for member, labels in table()["official"].items():
+        for label, width in labels.items():
+            key = box_class(member, label)
+            widest[key] = max(widest.get(key, 0), width)
+    return widest
+
+
 def box_of(member: str, label: str) -> Dict[str, object]:
     """``{"font", "em", "width", "max_width", "source"}`` of the box a message is shown in."""
     data = table()
@@ -94,9 +118,9 @@ def box_of(member: str, label: str) -> Dict[str, object]:
                 "source": f"widest official text of this label ({source} is {width} px, not the box)"}
     if member.startswith(TALK_MEMBERS):
         return {**TALK, "max_width": TALK_MAX}
-    width = round(official * DEFAULT_EM / 1000.0)
+    width = round(_class_widths().get(box_class(member, label), 0) * DEFAULT_EM / 1000.0)
     return {"font": DEFAULT_FONT, "em": DEFAULT_EM, "width": width, "max_width": width,
-            "source": "widest official text of this label"}
+            "source": "widest official text of this box"}
 
 
 # -- generator (python -m plugins.splatoon_raiders.limits <romfs>) ----------------------------------------------

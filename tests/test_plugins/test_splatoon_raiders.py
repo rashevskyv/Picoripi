@@ -22,7 +22,12 @@ def test_box_of_talk_pane_and_unknown():
     pane = limits.box_of("LayoutMsg/CampShip_BackpackEnhanceMenu_00", "L_Btn_00-T_Btn_00")
     assert (pane["font"], pane["em"], pane["width"]) == ("Treasure", 48.0, 300)
     other = limits.box_of("Glossary/BackpackEnhance", "GadgetDmgAddRt")
-    assert other["source"] == "widest official text of this label" and other["width"] > 0
+    assert other["source"] == "widest official text of this box" and other["width"] > 0
+    # items of one list share a box; an enemy's name and behaviour texts do not
+    blaster = limits.box_of("Glossary/WeaponName", "Blaster_A")["width"]
+    assert blaster == limits.box_of("Glossary/WeaponName", "Blaster_F")["width"]
+    assert limits.box_class("CommonMsg/Collection/CollectionEnemy", "SakeLeg_Name_00") != \
+        limits.box_class("CommonMsg/Collection/CollectionEnemy", "SakeLeg_Behavior_00")
 
 
 def _font_with(letters: str) -> bytes:
